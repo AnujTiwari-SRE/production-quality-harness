@@ -2,8 +2,9 @@ package check
 
 // Opt-in dependency CVE audit (Phase 1): `pqh check --audit-deps`.
 //
-// Parses package-lock.json, go.mod, and requirements.txt (pinned ==)
-// and queries OSV.dev querybatch. This is the ONLY network path in
+// Parses package-lock.json, pnpm-lock.yaml, yarn.lock (v1 + berry),
+// go.mod, requirements.txt (pinned ==), and uv.lock/poetry.lock, and
+// queries OSV.dev querybatch. This is the ONLY network path in
 // `pqh check`, it is off by default, and failure is UNKNOWN —
 // offline, unreachable, rate-limited, or unparseable lockfiles never
 // silently pass. Findings cap at high; critical only when a numeric
@@ -15,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -51,42 +53,42 @@ func (s *scanner) collectDeps() ([]depRef, []string) {
 	}
 	for _, f := range s.files {
 		base := filepath.Base(f.rel)
-		switch {
-		case base == "package-lock.json":
-			content, ok := s.read(f.rel)
-			if !ok {
-				problems = append(problems, f.rel+" unreadable")
-				continue
-			}
-			parsed, err := parsePackageLock(content)
-			if err != nil {
-				problems = append(problems, f.rel+" does not parse: "+err.Error())
-				continue
-			}
-			for _, d := range parsed {
-				d.Source = f.rel
-				add(d)
-			}
-		case base == "go.mod":
-			content, ok := s.read(f.rel)
-			if !ok {
-				problems = append(problems, f.rel+" unreadable")
-				continue
-			}
-			for _, d := range parseGoMod(content) {
-				d.Source = f.rel
-				add(d)
-			}
-		case base == "requirements.txt":
-			content, ok := s.read(f.rel)
-			if !ok {
-				problems = append(problems, f.rel+" unreadable")
-				continue
-			}
-			for _, d := range parseRequirements(content) {
-				d.Source = f.rel
-				add(d)
-			}
+		var parse func(string) ([]depRef, error)
+		switch base {
+		case "package-lock.json":
+			parse = parsePackageLock
+		case "pnpm-lock.yaml":
+			parse = func(c string) ([]depRef, error) { return parsePnpmLock(c), nil }
+		case "yarn.lock":
+			parse = func(c string) ([]depRef, error) { return parseYarnLock(c), nil }
+		case "go.mod":
+			parse = func(c string) ([]depRef, error) { return parseGoMod(c), nil }
+		case "requirements.txt":
+			parse = func(c string) ([]depRef, error) { return parseRequirements(c), nil }
+		case "uv.lock", "poetry.lock":
+			parse = func(c string) ([]depRef, error) { return parseTOMLLock(c), nil }
+		default:
+			continue
+		}
+		content, ok := s.readAuditFile(f.rel)
+		if !ok {
+			problems = append(problems, f.rel+" unreadable")
+			continue
+		}
+		parsed, err := parse(content)
+		if err != nil {
+			problems = append(problems, f.rel+" does not parse: "+err.Error())
+			continue
+		}
+		if len(parsed) == 0 {
+			// A lockfile we recognise but extract nothing from is
+			// unverified, not clean.
+			problems = append(problems, f.rel+" yielded no parseable dependencies")
+			continue
+		}
+		for _, d := range parsed {
+			d.Source = f.rel
+			add(d)
 		}
 	}
 	sort.Slice(deps, func(i, j int) bool {
@@ -189,6 +191,276 @@ func parseRequirements(content string) []depRef {
 	return deps
 }
 
+// readAuditFile reads a lockfile for dependency parsing with a
+// larger cap than the 1 MiB content scan: real monorepo lockfiles
+// exceed it, and an unparsed lockfile must not become a silent pass.
+// UTF-16 BOM lockfiles decode the same way as scanned text.
+func (s *scanner) readAuditFile(rel string) (string, bool) {
+	f, err := os.Open(filepath.Join(s.root, filepath.FromSlash(rel)))
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 32<<20 {
+		return "", false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 32<<20))
+	if err != nil {
+		return "", false
+	}
+	if decoded, ok := decodeUTF16BOM(data); ok {
+		return decoded, true
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return "", false
+	}
+	return string(data), true
+}
+
+// splitNameVersion splits "name@version" / "@scope/name@version"
+// (pnpm package keys, yarn resolutions). ok=false for workspace/
+// link/file/portal/git references and non-version suffixes.
+func splitNameVersion(s string) (name, version string, ok bool) {
+	s = strings.Trim(strings.TrimSpace(s), `"'`)
+	s = strings.TrimPrefix(s, "/")
+	// Strip peer-dependency suffix: name@1.0.0(peer@2.0.0)
+	if i := strings.Index(s, "("); i >= 0 {
+		s = s[:i]
+	}
+	at := strings.LastIndex(s, "@")
+	if at <= 0 {
+		return "", "", false
+	}
+	name, version = s[:at], s[at+1:]
+	for _, proto := range []string{"workspace:", "link:", "file:", "portal:", "patch:", "exec:", "git+", "http:", "https:", "npm:"} {
+		if strings.HasPrefix(version, proto) {
+			if proto == "npm:" {
+				// yarn berry resolution "name@npm:1.2.3"
+				version = strings.TrimPrefix(version, "npm:")
+				break
+			}
+			return "", "", false
+		}
+	}
+	if name == "" || version == "" || strings.ContainsAny(name, " \t") {
+		return "", "", false
+	}
+	// Version must look like a version (digit or v+digit start);
+	// ranges (^1, ~1, latest, *) are not resolved versions.
+	v := strings.TrimPrefix(version, "v")
+	if v == "" || v[0] < '0' || v[0] > '9' {
+		return "", "", false
+	}
+	return name, version, true
+}
+
+// parsePnpmLock extracts resolved packages from pnpm-lock.yaml
+// package/snapshot keys, both v6 ("/name@1.0.0:", "/@scope/name@1.0.0:")
+// and v9 ("name@1.0.0:", "'@scope/name@1.0.0':") shapes. Only
+// two-space-indented keys under packages:/snapshots: count, so
+// importer specifiers are not mistaken for resolved versions.
+func parsePnpmLock(content string) []depRef {
+	var deps []depRef
+	section := ""
+	for _, line := range strings.Split(content, "\n") {
+		if line != "" && line[0] != ' ' && line[0] != '\t' {
+			section = strings.TrimSuffix(strings.TrimSpace(line), ":")
+			continue
+		}
+		if section != "packages" && section != "snapshots" {
+			continue
+		}
+		// Package keys sit at exactly two spaces of indent.
+		if !strings.HasPrefix(line, "  ") || strings.HasPrefix(line, "   ") {
+			continue
+		}
+		key := strings.TrimSpace(line)
+		if !strings.HasSuffix(key, ":") {
+			continue
+		}
+		key = strings.TrimSuffix(key, ":")
+		if name, version, ok := splitNameVersion(key); ok {
+			deps = append(deps, depRef{Ecosystem: "npm", Name: name, Version: version})
+		}
+	}
+	return deps
+}
+
+// parseYarnLock handles yarn v1 blocks
+// ("name@^1.0.0":\n  version "1.2.3") and berry blocks
+// ("name@npm:^1.0.0":\n  version: 1.2.3\n  resolution: "name@npm:1.2.3").
+// Workspace/link/file/portal/git descriptors are skipped.
+func parseYarnLock(content string) []depRef {
+	var deps []depRef
+	var names []string
+	skipBlock := false
+	flush := func(version string) {
+		if skipBlock || version == "" {
+			return
+		}
+		for _, name := range names {
+			deps = append(deps, depRef{Ecosystem: "npm", Name: name, Version: version})
+		}
+	}
+	version := ""
+	for _, line := range strings.Split(content, "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if line[0] != ' ' && line[0] != '\t' {
+			// New block header (or berry metadata keys).
+			flush(version)
+			names, version, skipBlock = nil, "", false
+			header := strings.TrimSuffix(strings.TrimSpace(line), ":")
+			if header == "__metadata" {
+				skipBlock = true
+				continue
+			}
+			for _, desc := range splitYarnDescriptors(header) {
+				name, proto := yarnDescriptorName(desc)
+				if name == "" {
+					continue
+				}
+				switch proto {
+				case "", "npm":
+					names = append(names, name)
+				default: // workspace/link/file/portal/patch/exec/git…
+					skipBlock = true
+				}
+			}
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(trimmed, "version "): // v1: version "1.2.3"
+			version = strings.Trim(strings.TrimSpace(strings.TrimPrefix(trimmed, "version ")), `"`)
+		case strings.HasPrefix(trimmed, "version:"): // berry: version: 1.2.3
+			version = strings.Trim(strings.TrimSpace(strings.TrimPrefix(trimmed, "version:")), `"'`)
+		case strings.HasPrefix(trimmed, "resolution:"):
+			res := strings.Trim(strings.TrimSpace(strings.TrimPrefix(trimmed, "resolution:")), `"'`)
+			if _, _, ok := splitNameVersion(res); !ok {
+				skipBlock = true // workspace:/link:/file: resolution
+			}
+		}
+	}
+	flush(version)
+	return deps
+}
+
+// splitYarnDescriptors splits a yarn header on commas that are not
+// inside quotes: `"a@^1", "b@^2"` / `a@^1, a@^2`.
+func splitYarnDescriptors(header string) []string {
+	var out []string
+	var cur strings.Builder
+	inQuote := false
+	for _, r := range header {
+		switch {
+		case r == '"':
+			inQuote = !inQuote
+			cur.WriteRune(r)
+		case r == ',' && !inQuote:
+			out = append(out, cur.String())
+			cur.Reset()
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	out = append(out, cur.String())
+	return out
+}
+
+// yarnDescriptorName extracts the package name and protocol (if any)
+// from one descriptor: name@^1, @scope/name@npm:^1, name@workspace:*.
+func yarnDescriptorName(desc string) (name, proto string) {
+	desc = strings.Trim(strings.TrimSpace(desc), `"`)
+	at := strings.LastIndex(desc, "@")
+	if at <= 0 {
+		return "", ""
+	}
+	name, rest := desc[:at], desc[at+1:]
+	if i := strings.Index(rest, ":"); i > 0 {
+		proto = rest[:i]
+		// A range like "1.0.0" has no colon; a URL does.
+		if strings.ContainsAny(proto, "/^~<>=* ") {
+			proto = ""
+		}
+	}
+	if strings.ContainsAny(name, " \t") {
+		return "", ""
+	}
+	return name, proto
+}
+
+var (
+	tomlNameRe    = regexp.MustCompile(`^name\s*=\s*"([^"]+)"`)
+	tomlVersionRe = regexp.MustCompile(`^version\s*=\s*"([^"]+)"`)
+	tomlTypeRe    = regexp.MustCompile(`^type\s*=\s*"([^"]+)"`)
+)
+
+// parseTOMLLock extracts [[package]] name/version pairs from
+// uv.lock and poetry.lock. Non-registry sources (virtual/editable/
+// directory/git/file — including the uv root project) are skipped:
+// OSV PyPI records only cover registry releases.
+func parseTOMLLock(content string) []depRef {
+	var deps []depRef
+	inPackage, inSource, skip := false, false, false
+	name, version := "", ""
+	flush := func() {
+		if inPackage && !skip && name != "" && version != "" {
+			deps = append(deps, depRef{Ecosystem: "PyPI", Name: name, Version: version})
+		}
+		name, version, skip = "", "", false
+	}
+	for _, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case trimmed == "[[package]]":
+			flush()
+			inPackage, inSource = true, false
+			continue
+		case strings.HasPrefix(trimmed, "["):
+			// [package.source] (poetry) stays in the package;
+			// any other table ends it.
+			inSource = trimmed == "[package.source]"
+			if !inSource {
+				flush()
+				inPackage = false
+			}
+			continue
+		}
+		if !inPackage {
+			continue
+		}
+		if inSource {
+			if m := tomlTypeRe.FindStringSubmatch(trimmed); m != nil && m[1] != "legacy" {
+				skip = true // git/directory/file/url sources
+			}
+			continue
+		}
+		switch {
+		case strings.HasPrefix(trimmed, "name"):
+			if m := tomlNameRe.FindStringSubmatch(trimmed); m != nil && name == "" {
+				name = m[1]
+			}
+		case strings.HasPrefix(trimmed, "version"):
+			if m := tomlVersionRe.FindStringSubmatch(trimmed); m != nil && version == "" {
+				version = m[1]
+			}
+		case strings.HasPrefix(trimmed, "source"):
+			// uv inline source: { registry = "…" } is fine;
+			// virtual/editable/directory/git are not PyPI releases.
+			for _, marker := range []string{"virtual", "editable", "directory", "git"} {
+				if strings.Contains(trimmed, marker) {
+					skip = true
+				}
+			}
+		}
+	}
+	flush()
+	return deps
+}
+
 type osvQuery struct {
 	Package struct {
 		Name      string `json:"name"`
@@ -256,7 +528,7 @@ func (s *scanner) checkAuditDeps(opts Options) {
 	if len(deps) == 0 {
 		s.unknowns = append(s.unknowns, finding.Unknown{
 			CheckID: "PQH-REL-007",
-			Reason:  "--audit-deps requested but no parseable package-lock.json/go.mod/requirements.txt dependencies found; CVE status unverified",
+			Reason:  "--audit-deps requested but no parseable package-lock.json/pnpm-lock.yaml/yarn.lock/go.mod/requirements.txt/uv.lock/poetry.lock dependencies found; CVE status unverified",
 		})
 		return
 	}

@@ -9,7 +9,7 @@ help` prints the same list.
 
 | Command | What it does |
 |---|---|
-| `pqh check <path> [--profile prototype\|public\|paid] [--json] [--quiet] [--baseline[=<path>]] [--write-baseline] [--no-baseline] [--audit-deps]` | Run the deterministic gate on a tree (path defaults to `.`, profile defaults to `public`; `.pqh/config.json` may only raise strictness, never lower it — CI should pass `--profile` explicitly). `--profile=<name>` also works. `--quiet` shows only blocking findings plus a hidden-count summary (JSON and verdict unchanged). `--write-baseline` records current findings in `.pqh/baseline.json` (line-content hashes, never secret values); later runs auto-detect it and block only on **new** findings — the ratchet for existing projects. Baselined findings stay listed and counted, cap the score at 94, baselined critical/high prevents a clean PASS, and critical secret/auth checks never baseline away at `paid`. Baseline is a ratchet, not forgiveness. `--audit-deps` is the only network path in `check`: it queries OSV.dev for known CVEs in `package-lock.json`/`go.mod`/`requirements.txt` (off by default; offline/unreachable/rate-limited is UNKNOWN, never a silent pass). |
+| `pqh check <path> [--profile prototype\|public\|paid] [--json] [--quiet] [--baseline[=<path>]] [--write-baseline] [--no-baseline] [--audit-deps]` | Run the deterministic gate on a tree (path defaults to `.`, profile defaults to `public`; `.pqh/config.json` may only raise strictness, never lower it — CI should pass `--profile` explicitly). `--profile=<name>` also works. `--quiet` shows only blocking findings plus a hidden-count summary (JSON and verdict unchanged). `--write-baseline` records current findings in `.pqh/baseline.json` (line-content hashes, never secret values); later runs auto-detect it and block only on **new** findings — the ratchet for existing projects. Baselined findings stay listed and counted, cap the score at 94, baselined critical/high prevents a clean PASS, and critical secret/auth checks never baseline away at `paid`. Baseline is a ratchet, not forgiveness. `--audit-deps` is the only network path in `check`: it queries OSV.dev for known CVEs in `package-lock.json`/`pnpm-lock.yaml`/`yarn.lock`/`go.mod`/`requirements.txt`/`uv.lock`/`poetry.lock` (off by default; offline/unreachable/rate-limited is UNKNOWN, never a silent pass). |
 | `pqh init [path]` | Wire the gate into the path you already take: writes `.github/workflows/production-gate.yml` (SHA-pinned actions, fails only on FAIL), `.git/hooks/pre-push` (blocks only on FAIL, never on PASS WITH FIXES; no-op if `pqh` is not installed), and `.pqh/config.json`. Never overwrites existing files — reports them skipped. Idempotent. |
 | `pqh probe --url <staging-url> [--supabase-url <url> --anon-key <key>] [--profile …] [--json]` | Live staging probe: health status/latency, missing security headers, and — with a Supabase anon key — unauthenticated table reads, upgrading the `PQH-SEC-007` RLS hint to verified evidence (`PQH-SEC-012`). The key is never printed; unreachable targets are UNKNOWN. |
 | `pqh mcp` | MCP server over stdio (newline-delimited JSON-RPC 2.0) for desktop hosts: tools `pqh_check` (path/profile/quiet/baseline → JSON report + verdict + exit code; FAIL is a result, not a tool error), `pqh_init`, `pqh_catalogue`. No network, no shelling out; stdout is protocol only. Configs in `adapters/desktop/`. |
@@ -46,8 +46,8 @@ Real output on this repository itself, at the strictest profile:
 
 ```text
 $ ./pqh check . --profile paid
-Production gate: PASS  (profile: paid, score: 100/100, 136 files scanned)
-Gate version 0.5.0, catalogue b26fc82d693a92a2, suppressions: 0, unknowns: 0
+Production gate: PASS  (profile: paid, score: 100/100, 139 files scanned)
+Gate version 0.5.0, catalogue 810da02b84426984, suppressions: 0, unknowns: 0
 
 [security-privacy]
   INFO     PQH-SEC-001 Credential assignment in test/fixture context (downgraded, not blocking)
@@ -64,7 +64,7 @@ source):
 ```text
 $ ./pqh check testdata/badapp --profile public
 Production gate: FAIL  (profile: public, score: 39/100, 2 files scanned)
-Gate version 0.5.0, catalogue b26fc82d693a92a2, suppressions: 0, unknowns: 0
+Gate version 0.5.0, catalogue 810da02b84426984, suppressions: 0, unknowns: 0
 
 [security-privacy]
   CRITICAL PQH-SEC-001 Possible committed secret (hardcoded credential assignment)
@@ -87,7 +87,7 @@ And the known-good fixture:
 ```text
 $ ./pqh check testdata/goodapp --profile paid
 Production gate: PASS  (profile: paid, score: 100/100, 8 files scanned)
-Gate version 0.5.0, catalogue b26fc82d693a92a2, suppressions: 0, unknowns: 0
+Gate version 0.5.0, catalogue 810da02b84426984, suppressions: 0, unknowns: 0
 No findings. Deterministic checks passed; run the five-angle verification before shipping.
 ```
 
@@ -259,7 +259,7 @@ CVSS ≥ 9; audit failure is UNKNOWN).
 · `PQH-ARC-002` no README (medium) · `PQH-ARC-003` `.gitignore` does not
 cover `node_modules` (medium) · `PQH-ARC-004` high TODO/FIXME density
 (info) · `PQH-CONFIG-001` project config unreadable (medium) ·
-`PQH-CONFIG-002` suppression invalid or expired (medium) · `PQH-SCAN-001` part of the tree could not be scanned — binary text-like file, symlink, non-regular or unreadable file (UNKNOWN; blocks at paid). Skipped directories (`.git`, `node_modules`, …) are listed in every report; `dist/`, `build/`, `.next/`, and nested `testdata/` still get a provider-pattern + public-env bundle scan; known-safe binary assets are counted as unscanned. Git history is out of scope: the scan covers the working tree only, so a secret committed and later removed still needs rotation (see SECURITY.md).
+`PQH-CONFIG-002` suppression invalid or expired (medium) · `PQH-SCAN-001` part of the tree could not be scanned — binary text-like file, symlink, non-regular or unreadable file (UNKNOWN; blocks at paid). UTF-16 LE/BE BOM text (e.g. Windows-generated `types_db.ts`) is decoded in memory and scanned normally; binary wearing a BOM stays UNKNOWN. Skipped directories (`.git`, `node_modules`, …) are listed in every report; `dist/`, `build/`, `.next/`, and nested `testdata/` still get a provider-pattern + public-env bundle scan; known-safe binary assets are counted as unscanned. Git history is out of scope: the scan covers the working tree only, so a secret committed and later removed still needs rotation (see SECURITY.md).
 
 **Performance & cost** — `PQH-PERF-001` very large file in the tree
 (medium).

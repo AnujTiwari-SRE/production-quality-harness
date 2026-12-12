@@ -4,6 +4,21 @@ All notable changes to production-quality-harness are recorded here.
 Format follows Keep a Changelog; versions follow SemVer once releases
 begin.
 
+## [Unreleased]
+
+Polish (logic version 8, catalogue hash `810da02b84426984`):
+
+- **UTF-16 BOM decoding**: UTF-16 LE/BE text files (common for
+  Windows-generated `types_db.ts` from `supabase gen types`) are
+  decoded in memory and secret/content-scanned instead of
+  `UNKNOWN PQH-SCAN-001`. True binary — including binary wearing a
+  BOM — stays UNKNOWN; a secret planted in a UTF-16 file blocks.
+- **`--audit-deps` lockfiles**: `pnpm-lock.yaml` (v6 + v9 keys),
+  `yarn.lock` (v1 + berry), and `uv.lock`/`poetry.lock` join
+  `package-lock.json`/`go.mod`/`requirements.txt`. Workspace/link/
+  file/git dependencies are skipped; a recognised lockfile that
+  yields nothing is UNKNOWN, never a silent pass.
+
 ## [0.5.0] — framework heuristics, MCP, feedback loop, calibration
 
 Calibration round 2 (17 real repos, docs/CALIBRATION.md; logic

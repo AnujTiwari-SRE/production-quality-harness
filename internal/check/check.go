@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/AnujTiwari-SRE/production-quality-harness/internal/finding"
 )
@@ -32,7 +33,7 @@ var ToolVersion = "0.5.0"
 // changes, so a PASS cannot silently change meaning. The hash proves
 // which catalogue+logic version ran; it does not prove the binary
 // was built from unmodified source.
-const LogicVersion = "7"
+const LogicVersion = "8"
 
 // Config is the optional project config at .pqh/config.json.
 type Config struct {
@@ -682,10 +683,17 @@ func (s *scanner) readState(rel string) (string, readState) {
 		result = cachedRead{state: readUnreadable}
 	case len(data) > maxScanBytes:
 		result = cachedRead{state: readTooLarge}
-	case bytes.IndexByte(data, 0) >= 0:
-		result = cachedRead{state: readBinary}
 	default:
-		result = cachedRead{content: string(data), state: readOK}
+		if decoded, ok := decodeUTF16BOM(data); ok {
+			// Windows-generated text (e.g. `supabase gen types`
+			// types_db.ts) is UTF-16 with a BOM: decode in memory
+			// and scan it like any other text instead of UNKNOWN.
+			result = cachedRead{content: decoded, state: readOK}
+		} else if bytes.IndexByte(data, 0) >= 0 {
+			result = cachedRead{state: readBinary}
+		} else {
+			result = cachedRead{content: string(data), state: readOK}
+		}
 	}
 	s.cache[rel] = result
 	return result.content, result.state
@@ -694,6 +702,59 @@ func (s *scanner) readState(rel string) (string, readState) {
 func (s *scanner) read(rel string) (string, bool) {
 	content, state := s.readState(rel)
 	return content, state == readOK
+}
+
+// decodeUTF16BOM decodes a UTF-16 LE (FF FE) or BE (FE FF)
+// BOM-prefixed file to UTF-8 text. ok=false means "not plausibly
+// UTF-16 text": no BOM, or decoded content that is really binary
+// (NULs, a flood of control characters, or mostly replacement
+// runes from unpaired surrogates) — the caller then falls through
+// to the normal binary UNKNOWN path. An odd trailing byte is
+// dropped (truncated final code unit cannot hide a secret).
+func decodeUTF16BOM(data []byte) (string, bool) {
+	if len(data) < 2 {
+		return "", false
+	}
+	var bigEndian bool
+	switch {
+	case data[0] == 0xFF && data[1] == 0xFE:
+		// UTF-32 LE also starts FF FE 00 00; that is not UTF-16
+		// text we can scan — leave it binary/UNKNOWN.
+		if len(data) >= 4 && data[2] == 0 && data[3] == 0 {
+			return "", false
+		}
+	case data[0] == 0xFE && data[1] == 0xFF:
+		bigEndian = true
+	default:
+		return "", false
+	}
+	body := data[2:]
+	units := make([]uint16, 0, len(body)/2)
+	for i := 0; i+1 < len(body); i += 2 {
+		if bigEndian {
+			units = append(units, uint16(body[i])<<8|uint16(body[i+1]))
+		} else {
+			units = append(units, uint16(body[i+1])<<8|uint16(body[i]))
+		}
+	}
+	runes := utf16.Decode(units)
+	controls, replacements := 0, 0
+	for _, r := range runes {
+		switch {
+		case r == 0:
+			return "", false // decoded NUL: binary wearing a BOM
+		case r == '�':
+			replacements++
+		case r < 0x20 && r != '\t' && r != '\n' && r != '\r':
+			controls++
+		case r == 0x7F:
+			controls++
+		}
+	}
+	if len(runes) > 0 && (controls*20 > len(runes) || replacements*10 > len(runes)) {
+		return "", false
+	}
+	return string(runes), true
 }
 
 // isSafeAssetExt: known-safe binary asset extensions are counted as

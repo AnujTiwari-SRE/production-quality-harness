@@ -86,7 +86,7 @@ amd64+arm64, SHA-256 in `checksums.txt` — verify before running) on the
 ```text
 $ pqh check testdata/badapp --profile public
 Production gate: FAIL  (profile: public, score: 39/100, 2 files scanned)
-Gate version 0.5.0, catalogue b26fc82d693a92a2, suppressions: 0, unknowns: 0
+Gate version 0.5.0, catalogue 810da02b84426984, suppressions: 0, unknowns: 0
 
 [security-privacy]
   CRITICAL PQH-SEC-001 Possible committed secret (hardcoded credential assignment)
@@ -96,7 +96,7 @@ Gate version 0.5.0, catalogue b26fc82d693a92a2, suppressions: 0, unknowns: 0
 
 $ pqh check testdata/goodapp --profile paid
 Production gate: PASS  (profile: paid, score: 100/100, 8 files scanned)
-Gate version 0.5.0, catalogue b26fc82d693a92a2, suppressions: 0, unknowns: 0
+Gate version 0.5.0, catalogue 810da02b84426984, suppressions: 0, unknowns: 0
 No findings. Deterministic checks passed; run the five-angle verification before shipping.
 ```
 
@@ -155,7 +155,7 @@ rules, the conveyor model, self-healing, and five-angle verification:
 server, `pqh feedback`/`stats` (Tricorder thresholds, never auto-demote),
 lite bundle, profiles/suppressions/UNKNOWN semantics, JSON contract v1.0;
 eight skills; installers; browser pack; CI on three platforms. This repo
-passes its own gate at `paid` (PASS 100/100, 138 files scanned,
+passes its own gate at `paid` (PASS 100/100, 139 files scanned,
 0 suppressions, 0 unknowns, info findings on our own test dummies only).
 Evidence and the 4-angle audit: [docs/EVIDENCE.md](docs/EVIDENCE.md).
 Calibration on 17 real public repos: [docs/CALIBRATION.md](docs/CALIBRATION.md). Founder evaluation:
