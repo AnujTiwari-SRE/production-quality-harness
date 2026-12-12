@@ -21,7 +21,7 @@ import (
 )
 
 // ToolVersion is reported in every report.
-const ToolVersion = "0.1.0"
+const ToolVersion = "0.2.0"
 
 // Config is the optional project config at .pqh/config.json.
 type Config struct {
@@ -65,8 +65,8 @@ func Catalogue() []CheckInfo {
 	c, h, m, l, i := finding.SeverityCritical, finding.SeverityHigh, finding.SeverityMedium, finding.SeverityLow, finding.SeverityInfo
 	return []CheckInfo{
 		{"PQH-SEC-001", "security-privacy", c, "Possible committed secret"},
-		{"PQH-SEC-002", "security-privacy", c, "Environment file committed to the tree"},
-		{"PQH-SEC-003", "security-privacy", m, "Env vars read but no .env.example"},
+		{"PQH-SEC-002", "security-privacy", c, "Committed env file contains secret-like values"},
+		{"PQH-SEC-003", "security-privacy", m, "App reads env vars but does not document them"},
 		{"PQH-SEC-004", "security-privacy", m, "No .gitignore"},
 		{"PQH-SEC-005", "security-privacy", h, ".gitignore does not cover .env files"},
 		{"PQH-SEC-006", "security-privacy", m, "Dockerfile never drops root"},
@@ -122,9 +122,11 @@ type scanner struct {
 	unknowns []finding.Unknown
 	todo     int
 	envRefs  bool
-	pkg      *packageJSON
-	pkgKnown bool
-	pkgDone  bool
+	// envSecretCommitted: a committed env file held secret-like values.
+	envSecretCommitted bool
+	pkg                *packageJSON
+	pkgKnown           bool
+	pkgDone            bool
 }
 
 func (s *scanner) add(id, domain string, sev finding.Severity, title, evidence, remediation, source string) {
@@ -342,63 +344,10 @@ func (s *scanner) hasAny(rels ...string) bool {
 
 // --- content checks: secrets, env references, TODO density ---
 
-type secretPattern struct {
-	name string
-	re   *regexp.Regexp
-}
-
-var secretPatterns = []secretPattern{
-	{"AWS access key id", regexp.MustCompile(`AKIA[0-9A-Z]{16}`)},
-	{"GitHub token", regexp.MustCompile(`(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}`)},
-	{"GitHub fine-grained token", regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`)},
-	{"Slack token", regexp.MustCompile(`xox[baprs]-[A-Za-z0-9-]{10,}`)},
-	{"private key block", regexp.MustCompile(`BEGIN [A-Z ]*PRIVATE KEY`)},
-	{"hardcoded credential assignment", regexp.MustCompile(`(?i)(api[_-]?key|secret|password|passwd|auth[_-]?token)\s*[:=]\s*["'][^"'\s]{8,}["']`)},
-}
-
-var placeholderRe = regexp.MustCompile(`(?i)(example|changeme|placeholder|your[-_]|xxxx|dummy|sample|test[-_]?key|redacted|\$\{|process\.env|os\.environ|getenv)`)
-
 var (
 	todoRe   = regexp.MustCompile(`\b(TODO|FIXME|XXX|HACK)\b`)
 	envRefRe = regexp.MustCompile(`process\.env\.|os\.Getenv\(|os\.environ|System\.getenv`)
 )
-
-func (s *scanner) checkSecretsAndContent() {
-	for _, f := range s.files {
-		if isEnvFile(f.rel) {
-			continue // reported as a committed env file; never read values
-		}
-		if f.size > maxScanBytes {
-			s.unknowns = append(s.unknowns, finding.Unknown{
-				CheckID: "PQH-SEC-001",
-				Reason:  f.rel + " exceeds the 1 MiB content-scan limit; secret scan did not cover it",
-			})
-			continue
-		}
-		content, ok := s.read(f.rel)
-		if !ok {
-			continue
-		}
-		s.todo += len(todoRe.FindAllString(content, -1))
-		if envRefRe.MatchString(content) {
-			s.envRefs = true
-		}
-		for i, line := range strings.Split(content, "\n") {
-			for _, p := range secretPatterns {
-				if p.re.MatchString(line) && !placeholderRe.MatchString(line) {
-					// Evidence names the pattern and location only.
-					// The matched value is never copied into a report.
-					s.add("PQH-SEC-001", "security-privacy", finding.SeverityCritical,
-						"Possible committed secret ("+p.name+")",
-						fmt.Sprintf("%s:%d matches %s pattern (value redacted)", f.rel, i+1, p.name),
-						"Remove the secret, rotate it (it is compromised once committed), and load it from the environment or a secret manager.",
-						"Microsoft SDL / Engineering Playbook: credential scanning")
-					break
-				}
-			}
-		}
-	}
-}
 
 func isEnvFile(rel string) bool {
 	base := filepath.Base(rel)
@@ -408,22 +357,217 @@ func isEnvFile(rel string) bool {
 	return base == ".env" || strings.HasPrefix(base, ".env.")
 }
 
+// secretLikeEnvKey reports whether an env var name implies a secret
+// value. Public-by-design prefixes (NEXT_PUBLIC_/VITE_/PUBLIC_) and
+// anon/publishable keys are excluded: they are meant to ship.
+func secretLikeEnvKey(key string) bool {
+	upper := strings.ToUpper(key)
+	for _, prefix := range []string{"NEXT_PUBLIC_", "VITE_", "PUBLIC_", "REACT_APP_"} {
+		if strings.HasPrefix(upper, prefix) {
+			return false
+		}
+	}
+	if strings.Contains(upper, "PUBLISHABLE") || strings.Contains(upper, "_ANON_") || strings.HasSuffix(upper, "_ANON_KEY") {
+		return false
+	}
+	for _, marker := range []string{"SECRET", "TOKEN", "PASSWORD", "PASSWD", "PRIVATE", "API_KEY", "APIKEY", "ACCESS_KEY", "CLIENT_SECRET", "AUTH_KEY", "SIGNING"} {
+		if strings.Contains(upper, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+var urlPasswordRe = regexp.MustCompile(`://[^/\s:@]+:[^/\s@]+@`)
+
+// envSecretKeys parses an env file and returns the names (never the
+// values) of keys that look like real secrets: secret-like name with a
+// non-placeholder value, or any value embedding a URL password.
+func envSecretKeys(content string) []string {
+	var keys []string
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "export "))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		value = strings.Trim(strings.TrimSpace(value), `"'`)
+		if value == "" || dummyValue(value) || placeholderRe.MatchString(value) {
+			continue
+		}
+		// A URL password for a loopback host is local-dev config
+		// (Dub's .env.example PlanetScale URL points at localhost),
+		// not a production credential.
+		localURL := strings.Contains(value, "@localhost") || strings.Contains(value, "@127.0.0.1") || strings.Contains(value, "@[::1]")
+		if secretLikeEnvKey(key) && len(value) >= 8 && !localURL || urlPasswordRe.MatchString(value) && !localURL {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+func isEnvTemplate(rel string) bool {
+	base := filepath.Base(rel)
+	return base == ".env.example" || base == ".env.sample" || base == ".env.template"
+}
+
+// checkEnvFiles (SEC-002/003, v0.2 calibration): a committed env file
+// blocks only when it actually contains secret-like values. Public
+// defaults (.env.development with VITE_ flags and URLs — Excalidraw,
+// PocketBase) are an info note, not a critical. Templates are exempt
+// from presence findings but not from containing real secrets.
 func (s *scanner) checkEnvFiles() {
+	publicDefaults := false
 	for _, f := range s.files {
-		if isEnvFile(f.rel) {
+		if isEnvTemplate(f.rel) {
+			if content, ok := s.read(f.rel); ok {
+				if keys := envSecretKeys(content); len(keys) > 0 {
+					s.add("PQH-SEC-002", "security-privacy", finding.SeverityCritical,
+						"Env template contains real-looking secret values",
+						fmt.Sprintf("%s sets secret-like keys (%s) to non-placeholder values (values redacted)", f.rel, strings.Join(keys, ", ")),
+						"Templates carry names and placeholders only. Remove the values, rotate them, and keep real values in the deployment environment.",
+						"Microsoft SDL: secrets management")
+				}
+			}
+			continue
+		}
+		if !isEnvFile(f.rel) {
+			continue
+		}
+		content, ok := s.read(f.rel)
+		if !ok {
 			s.add("PQH-SEC-002", "security-privacy", finding.SeverityCritical,
-				"Environment file committed to the tree", f.rel+" is present",
-				"Remove it from version control, rotate every value in it, and commit a .env.example with names only.",
+				"Environment file committed to the tree (unreadable, assumed sensitive)",
+				f.rel+" is present and could not be parsed",
+				"Remove it from version control and commit a .env.example with names only.",
+				"Microsoft SDL: secrets management")
+			continue
+		}
+		if keys := envSecretKeys(content); len(keys) > 0 {
+			s.envSecretCommitted = true
+			s.add("PQH-SEC-002", "security-privacy", finding.SeverityCritical,
+				"Committed env file contains secret-like values",
+				fmt.Sprintf("%s sets secret-like keys (%s) to non-placeholder values (values redacted)", f.rel, strings.Join(keys, ", ")),
+				"Remove it from version control, rotate every secret in it, and commit a .env.example with names only.",
+				"Microsoft SDL: secrets management")
+		} else {
+			publicDefaults = true
+			s.add("PQH-SEC-002", "security-privacy", finding.SeverityInfo,
+				"Committed env file with public defaults only (not blocking)",
+				f.rel+" is present but contains no secret-like keys with real-looking values",
+				"Public defaults (URLs, flags, VITE_/NEXT_PUBLIC_ values) are fine to commit. Keep real secrets in .env.local or the deployment environment, never in this file.",
 				"Microsoft SDL: secrets management")
 		}
 	}
-	if s.envRefs && !s.hasAny(".env.example", ".env.sample", ".env.template") {
-		s.add("PQH-SEC-003", "security-privacy", finding.SeverityMedium,
-			"Code reads environment variables but no .env.example documents them",
-			"environment references found in source; no .env.example/.env.sample/.env.template",
-			"Add .env.example listing every variable name (no values) so deploys fail loudly instead of silently.",
-			"Google SRE Workbook: configuration design")
+	s.checkEnvDocumentation(publicDefaults)
+}
+
+// checkEnvDocumentation (SEC-003): apps must document their env vars;
+// libraries/frameworks are exempt (Hono reads env in adapters but is
+// not deployed). A nested .env.example (monorepo app), committed
+// public defaults, or README/docs env documentation downgrades the
+// finding to info instead of medium.
+func (s *scanner) checkEnvDocumentation(publicDefaults bool) {
+	if !s.envRefs || s.isLibrary() {
+		return
 	}
+	if s.hasAny(".env.example", ".env.sample", ".env.template") {
+		return
+	}
+	for _, f := range s.files {
+		if isEnvTemplate(f.rel) {
+			s.add("PQH-SEC-003", "security-privacy", finding.SeverityInfo,
+				"Env vars documented in nested .env.example (monorepo)",
+				"no root .env.example, but "+f.rel+" documents variables for a nested app",
+				"Consider a root .env.example pointing at the nested one so deployers find it first.",
+				"Google SRE Workbook: configuration design")
+			return
+		}
+	}
+	if publicDefaults {
+		s.add("PQH-SEC-003", "security-privacy", finding.SeverityInfo,
+			"Env vars documented via committed public defaults",
+			"environment references found in source; committed public-default env files document the variable names",
+			"A .env.example is still clearer for secret variables, which must never enter the committed defaults.",
+			"Google SRE Workbook: configuration design")
+		return
+	}
+	if s.docsMentionEnv() {
+		s.add("PQH-SEC-003", "security-privacy", finding.SeverityInfo,
+			"Env vars documented in README/docs",
+			"environment references found in source; README/docs mention environment variables but no .env.example exists",
+			"A .env.example listing every variable name (no values) makes deploys fail loudly instead of silently.",
+			"Google SRE Workbook: configuration design")
+		return
+	}
+	s.add("PQH-SEC-003", "security-privacy", finding.SeverityMedium,
+		"Code reads environment variables but no .env.example documents them",
+		"environment references found in source; no .env.example/.env.sample/.env.template",
+		"Add .env.example listing every variable name (no values) so deploys fail loudly instead of silently.",
+		"Google SRE Workbook: configuration design")
+}
+
+func (s *scanner) docsMentionEnv() bool {
+	for _, f := range s.files {
+		base := filepath.Base(f.rel)
+		if base != "README.md" && !strings.HasPrefix(f.rel, "docs/") {
+			continue
+		}
+		if content, ok := s.read(f.rel); ok {
+			lower := strings.ToLower(content)
+			if strings.Contains(lower, ".env") || strings.Contains(lower, "environment variable") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var appFrameworkDeps = []string{"next", "nuxt", "@remix-run/node", "@sveltejs/kit", "astro", "@angular/core", "react-scripts", "gatsby"}
+
+// isLibrary detects a library/framework rather than a deployable app:
+// a package.json publishing entry points with no app-framework
+// dependency and no dev/start app script, or a Go module with no
+// package main. Ambiguous trees are treated as apps (the stricter
+// reading), so the exemption cannot hide a real app's missing docs.
+func (s *scanner) isLibrary() bool {
+	if pkg, hasPkg := s.packageJSON(); hasPkg && pkg != nil {
+		publishes := pkg.Main != "" || pkg.Module != "" || len(pkg.Exports) > 0
+		if !publishes {
+			return false
+		}
+		for _, dep := range appFrameworkDeps {
+			if _, ok := pkg.Dependencies[dep]; ok {
+				return false
+			}
+			if _, ok := pkg.DevDeps[dep]; ok {
+				return false
+			}
+		}
+		if _, ok := pkg.Scripts["dev"]; ok {
+			return false
+		}
+		if _, ok := pkg.Scripts["start"]; ok {
+			return false
+		}
+		return true
+	}
+	if s.has("go.mod") {
+		for _, f := range s.files {
+			if !strings.HasSuffix(f.rel, ".go") || strings.HasSuffix(f.rel, "_test.go") {
+				continue
+			}
+			if content, ok := s.read(f.rel); ok && strings.Contains(content, "package main") {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // --- manifests ---
@@ -432,6 +576,12 @@ type packageJSON struct {
 	Scripts      map[string]string `json:"scripts"`
 	Dependencies map[string]string `json:"dependencies"`
 	DevDeps      map[string]string `json:"devDependencies"`
+	// Library markers, used by SEC-003 calibration: a package that
+	// publishes entry points is a library, not a deployable app.
+	Main    string          `json:"main"`
+	Module  string          `json:"module"`
+	Exports json.RawMessage `json:"exports"`
+	Bin     json.RawMessage `json:"bin"`
 }
 
 func (s *scanner) packageJSON() (*packageJSON, bool) {
@@ -565,9 +715,16 @@ func (s *scanner) checkGitignore() {
 		return
 	}
 	if !strings.Contains(content, ".env") {
-		s.add("PQH-SEC-005", "security-privacy", finding.SeverityHigh,
+		// High when a secret-bearing env file is already committed;
+		// medium as a preventive gap when committed env files (if
+		// any) hold public defaults only (PocketBase calibration).
+		sev := finding.SeverityMedium
+		if s.envSecretCommitted {
+			sev = finding.SeverityHigh
+		}
+		s.add("PQH-SEC-005", "security-privacy", sev,
 			".gitignore does not cover .env files", ".gitignore has no .env entry",
-			"Ignore .env and .env.* (keeping .env.example tracked) so secrets cannot be committed by accident.",
+			"Ignore .env and .env.* (keeping .env.example and deliberate public defaults tracked via negation) so secrets cannot be committed by accident.",
 			"Microsoft SDL: secrets management")
 	}
 	if s.has("package.json") && !strings.Contains(content, "node_modules") {
@@ -641,7 +798,7 @@ func (s *scanner) checkSupabaseHints() {
 			continue
 		}
 		lower := strings.ToLower(content)
-		if strings.Contains(lower, "@supabase/") || strings.Contains(lower, "supabase.co") || strings.Contains(lower, "createclient(") && strings.Contains(lower, "supabase") {
+		if supabaseActuallyUsed(f.rel, content, lower) {
 			usesSupabase = true
 		}
 		if strings.Contains(lower, "enable row level security") || strings.Contains(lower, "create policy") {
@@ -688,6 +845,37 @@ func (s *scanner) checkSupabaseHints() {
 			"Verify every table has RLS enabled with policies, then probe as an unauthenticated user and as a second user. Commit migrations so the policies are reviewable. If RLS is managed outside the repo, suppress with reason+expiry and evidence.",
 			"Research: CVE-2025-48757 missing-RLS pattern")
 	}
+}
+
+var (
+	supabaseImportRe = regexp.MustCompile(`(?m)(from\s+|require\(\s*|import\s+)["']@supabase/`)
+	supabaseDepRe    = regexp.MustCompile(`"@supabase/[^"]+"\s*:`)
+)
+
+// supabaseActuallyUsed (SEC-007 calibration): real usage means a
+// @supabase/ dependency in a package.json, a @supabase/ import in
+// code, or a supabase.co project URL in code/config. Mere mentions —
+// integration logos, guide pages, icons, markdown (Dub) — are not
+// usage and must not fire the RLS hint.
+func supabaseActuallyUsed(rel, content, lower string) bool {
+	base := filepath.Base(rel)
+	if base == "package.json" {
+		return supabaseDepRe.MatchString(content)
+	}
+	ext := strings.ToLower(filepath.Ext(rel))
+	code := ext == ".js" || ext == ".ts" || ext == ".jsx" || ext == ".tsx" ||
+		ext == ".mjs" || ext == ".cjs" || ext == ".json" || ext == ".toml" || ext == ".yaml" || ext == ".yml"
+	if !code {
+		return false
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "guides" || seg == "icons" || seg == "logos" || seg == "placeholders" {
+			// Integration marketing surfaces mention many vendors.
+			// A real import would still count, a URL would not.
+			return supabaseImportRe.MatchString(content)
+		}
+	}
+	return supabaseImportRe.MatchString(content) || strings.Contains(lower, ".supabase.co")
 }
 
 func sortFindings(findings []finding.Finding) {

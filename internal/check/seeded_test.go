@@ -59,8 +59,8 @@ func TestSeededFaultsFire(t *testing.T) {
 		want  string
 	}{
 		{"committed secret", map[string]string{"src/app.js": "const k = \"" + awsKey + "\";\n"}, "PQH-SEC-001"},
-		{"committed env file", map[string]string{".env": "PORT=3000\n"}, "PQH-SEC-002"},
-		{"gitignore misses env", map[string]string{".gitignore": "node_modules/\n"}, "PQH-SEC-005"},
+		{"committed env file with secret", map[string]string{".env": "API_SECRET=" + "s3cr3t-value-9f8e7d6c\n"}, "PQH-SEC-002"},
+		{"gitignore misses env", map[string]string{".gitignore": "node_modules/\n", ".env": "API_SECRET=" + "s3cr3t-value-9f8e7d6c\n"}, "PQH-SEC-005"},
 		{"no lockfile", map[string]string{"package.json": `{"name":"x","scripts":{"test":"node --test"}}`}, "PQH-REL-001"},
 		{"placeholder test script", map[string]string{
 			"package.json":      `{"name":"x","scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}`,

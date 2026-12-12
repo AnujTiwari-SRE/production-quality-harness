@@ -20,7 +20,7 @@ failure behaviour, deploy and rollback, observability, performance, cost,
 and whether another engineer (or agent) can safely change the code in six
 months.
 
-**Status: v0.1.0 foundation.** The deterministic checker, eight skills,
+**Status: v0.2.0 — foundation plus calibration.** The deterministic checker, eight skills,
 CLI installers, browser advisory pack, and CI are real and tested. The
 MCP server (desktop tier), deep per-stack probes, and the automated
 learning loop are not built yet — they are labelled as such everywhere,
@@ -327,7 +327,7 @@ dependency supply chain of its own to audit. Pick whichever route fits:
 ```bash
 go install github.com/AnujTiwari-SRE/production-quality-harness/cmd/pqh@latest
 pqh version
-# pqh 0.1.0 (findings schema 1.0)
+# pqh 0.2.0 (findings schema 1.0)
 ```
 
 **2. Clone and build from source** — the same tree lives on all three
@@ -394,30 +394,35 @@ Real output on this repository itself, at the strictest profile:
 
 ```text
 $ ./pqh check . --profile paid
-Production gate: PASS  (profile: paid, score: 100/100, 57 files scanned)
-Gate version 0.1.0, catalogue daabfacfb4fbbd08, suppressions: 0, unknowns: 0
-No findings. Deterministic checks passed; run the five-angle verification before shipping.
+Production gate: PASS  (profile: paid, score: 100/100, 59 files scanned)
+Gate version 0.2.0, catalogue 116a4ba73b9a0699, suppressions: 0, unknowns: 0
+
+[security-privacy]
+  INFO     PQH-SEC-001 Credential assignment in test/fixture context (downgraded, not blocking)
+           evidence: internal/check/calibration_test.go:113 matches hardcoded credential assignment pattern (value redacted)
+           ...
 ```
 
-Real output on the deliberately broken fixture (`testdata/badapp`,
+One info finding, on our own calibration test's dummy password — visible
+and counted, not blocking, exactly as designed. Real output on the
+deliberately broken fixture (`testdata/badapp`,
 trimmed — the full report lists every finding with evidence, fix, and
 source):
 
 ```text
 $ ./pqh check testdata/badapp --profile public
-Production gate: FAIL  (profile: public, score: 10/100, 3 files scanned)
-Gate version 0.1.0, catalogue daabfacfb4fbbd08, suppressions: 0, unknowns: 0
+Production gate: FAIL  (profile: public, score: 39/100, 3 files scanned)
+Gate version 0.2.0, catalogue 116a4ba73b9a0699, suppressions: 0, unknowns: 0
 
 [security-privacy]
   CRITICAL PQH-SEC-001 Possible committed secret (hardcoded credential assignment)
            evidence: src/index.js:2 matches hardcoded credential assignment pattern (value redacted)
            fix: Remove the secret, rotate it (it is compromised once committed), and load it from the environment or a secret manager.
            source: Microsoft SDL / Engineering Playbook: credential scanning
-  CRITICAL PQH-SEC-002 Environment file committed to the tree
-           evidence: .env is present
-           fix: Remove it from version control, rotate every value in it, and commit a .env.example with names only.
-           source: Microsoft SDL: secrets management
-  ...
+  INFO     PQH-SEC-002 Committed env file with public defaults only (not blocking)
+           evidence: .env is present but contains no secret-like keys with real-looking values
+           ...
+
 [correctness-data]
   HIGH     PQH-COR-002 Test script is the npm placeholder
            evidence: package.json scripts.test reports no test specified
@@ -430,7 +435,7 @@ And the known-good fixture:
 ```text
 $ ./pqh check testdata/goodapp --profile paid
 Production gate: PASS  (profile: paid, score: 100/100, 8 files scanned)
-Gate version 0.1.0, catalogue daabfacfb4fbbd08, suppressions: 0, unknowns: 0
+Gate version 0.2.0, catalogue 116a4ba73b9a0699, suppressions: 0, unknowns: 0
 No findings. Deterministic checks passed; run the five-angle verification before shipping.
 ```
 
@@ -538,7 +543,11 @@ Verdicts:
   statement that nothing was verified.
 
 The 0–100 score is a summary signal only. The verdict, not the score,
-decides the gate. There is no coverage-percentage gate.
+decides the gate. Formula (v0.2.0): each finding deducts by severity
+(critical 25, high 10, medium 4, low 1, info 0), but the total deduction
+from any single check is capped at 40 — one noisy check firing 89 times
+cannot zero the score on its own, while four distinct critical checks
+still can. There is no coverage-percentage gate.
 
 Project config lives in `.pqh/config.json`, reviewed like code. It sets
 the profile and records suppressions. Every suppression needs a reason
@@ -569,14 +578,14 @@ runtime choice by the agent.
 
 ## Check catalogue (v0)
 
-24 deterministic checks in gate 0.1.0 (catalogue hash
-`daabfacfb4fbbd08`). Run `./pqh catalogue` for the live list — it is the
+24 deterministic checks in gate 0.2.0 (catalogue hash
+`116a4ba73b9a0699`). Run `./pqh catalogue` for the live list — it is the
 source of truth, and any change to it changes the hash stamped on every
 verdict.
 
 **Security & privacy** — `PQH-SEC-001` possible committed secret
-(critical) · `PQH-SEC-002` environment file committed (critical) ·
-`PQH-SEC-003` env vars read but no `.env.example` (medium) ·
+(critical) · `PQH-SEC-002` committed env file contains secret-like values (critical; public-default env files are info) ·
+`PQH-SEC-003` app reads env vars but does not document them (medium; libraries exempt) ·
 `PQH-SEC-004` no `.gitignore` (medium) · `PQH-SEC-005` `.gitignore` does
 not cover `.env` files (high) · `PQH-SEC-006` Dockerfile never drops root
 (medium) · `PQH-SEC-007` Supabase used, no RLS evidence in repo — a
@@ -634,11 +643,11 @@ What backs the claims above, and what does not:
   hash stamping, and secret-values-never-in-report. `go test ./...` is
   green; gofmt and `go vet` are clean.
 - **Fixtures as known answers.** `testdata/badapp` must FAIL (it does, at
-  every profile, score 10/100 at public) and `testdata/goodapp` must PASS
+  every profile, score 39/100 at public) and `testdata/goodapp` must PASS
   (it does, 100/100 at paid). These are release blockers for this repo
   itself.
 - **Self-gate.** This repository passes its own gate at the strictest
-  profile: PASS, 100/100, 57 files scanned, 0 suppressions, 0 unknowns
+  profile: PASS, 100/100, 59 files scanned, 0 suppressions, 0 unknowns, 1 info finding on our own calibration test
   (output above, reproducible with `./pqh check . --profile paid`).
 - **A real false positive, found and fixed.** During the self-gate, the
   public-env secret check fired on the engine's own detection strings in
@@ -646,6 +655,26 @@ What backs the claims above, and what does not:
   value to a browser (JS/TS sources and env templates) — a scanner or doc
   merely naming the pattern is not exposure. This is the not-useful
   discipline applied to ourselves, recorded here rather than hidden.
+- **Third-party calibration (v0.2.0).** v0.1.0 was run on five verified
+  projects that are not ours. Only Vercel's ai-chatbot passed; Excalidraw,
+  Hono, PocketBase, and Dub all FAILed at score 0, dominated by false
+  positives (86 of Hono's 89 criticals were dummy test passwords).
+  v0.2.0 fixes the calibration without weakening the gate — provider-format
+  keys still block everywhere, including tests — and every exclusion has a
+  guardrail test proving the real fault still fires. Same five projects,
+  public / paid profiles, before → after:
+
+  | Project | v0.1.0 | v0.2.0 public | v0.2.0 paid | What remains |
+  |---|---|---|---|---|
+  | Excalidraw | FAIL 0 | PASS WITH FIXES 92 | FAIL 92 | Medium: 20.7 MiB font file, Dockerfile runs as root; 1 unknown (oversized font unscanned) |
+  | Vercel ai-chatbot | PASS 100 | PASS 100 | PASS 100 | Nothing |
+  | Hono | FAIL 0 | PASS 100 | PASS 100 | 16 info findings (dummy test credentials, visible, not blocking) |
+  | PocketBase | FAIL 0 | PASS WITH FIXES 92 | FAIL 92 | Medium: 4.0 MiB WASM file, `.gitignore` has no `.env` entry; 1 unknown |
+  | Dub | FAIL 0 | FAIL 75 | FAIL 75 | 1 critical: a hardcoded XOR key constant whose own comment says it is not a secret — shape is a real hardcoded key, intent is public obfuscation; a reasoned, expiring suppression is the intended path, not a silent exemption |
+
+  Paid FAILs above are mediums blocking at the paid profile by design,
+  not noise. Profiles now visibly differ (Excalidraw/PocketBase pass with
+  fixes at public, fail at paid).
 - **CI.** GitHub Actions and GitLab CI run gofmt/vet/build/test and are
   green on the v0.1.0 commits. Bitbucket Pipelines configuration is
   committed but pipelines are not enabled on that workspace, so no
@@ -659,7 +688,7 @@ What backs the claims above, and what does not:
 
 ## Honest status and limitations
 
-**Built and tested (v0.1.0):** deterministic engine with 24 checks,
+**Built and tested (v0.2.0):** deterministic engine with 24 checks,
 profiles, verdicts, suppressions, UNKNOWN semantics, JSON findings
 contract v1.0 with gate-version/catalogue-hash stamps; eight skills
 (orchestrator, five-angle verifier, five domain skills, host-adaptation);

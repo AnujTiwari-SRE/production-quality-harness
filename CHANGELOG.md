@@ -34,6 +34,51 @@ begin.
   amd64/arm64 binaries + SHA-256 checksums, self-gate before release);
   CodeQL analysis for Go.
 
+## [0.2.0] — calibration
+
+v0.1.0 was tested on five verified third-party projects (Excalidraw,
+Vercel ai-chatbot, Hono, PocketBase, Dub). Only ai-chatbot passed; the
+other four FAILed at score 0, dominated by false positives. This release
+fixes the calibration without weakening the gate: every exclusion is
+principled, documented in code, and covered by tests in both directions
+(benign pattern no longer blocks; seeded real fault still fires).
+Findings schema stays 1.0; gate/catalogue hash changed
+(`116a4ba73b9a0699`).
+
+- **SEC-001 secrets:** provider-format keys (AWS, GitHub, Slack, Stripe
+  live, real private-key blocks) stay critical everywhere, including
+  tests. Credential assignments in test/fixture/example/CI context, in
+  code comments, or with dummy/placeholder values downgrade to info
+  (visible and counted, never dropped). Public-by-design keys
+  (publishable, anon, `NEXT_PUBLIC_`/`VITE_`, Algolia search keys),
+  constant-name values (storage-key/type/prefix identifiers), generated
+  or minified files, lockfiles, and base64 blobs no longer fire.
+  A private-key header without key material (regex/comment) is not a leak.
+- **SEC-002 env files:** committed env files are parsed; only
+  secret-like keys with real-looking values (or embedded URL passwords
+  for non-loopback hosts) block. Public-default env files are info.
+  Env templates containing real-looking secrets block.
+- **SEC-003 env documentation:** libraries/frameworks are exempt;
+  nested monorepo `.env.example`, committed public defaults, or
+  README/docs documentation downgrade to info.
+- **SEC-005:** `.gitignore` missing `.env` is high only when a
+  secret-bearing env file is already committed, else medium.
+- **SEC-007 Supabase hint:** requires real usage (`@supabase/`
+  dependency/import or project URL in code/config), not logo/guide
+  mentions.
+- **Scoring:** per-check deduction cap (40) so one noisy check cannot
+  zero the score; distinct critical checks still can.
+- **Profiles** verified to differ: medium-only trees pass with fixes at
+  prototype/public and fail at paid; Excalidraw and PocketBase now pass
+  with fixes at public and fail at paid on real mediums.
+- **Before/after on the five projects (public/paid):** Excalidraw
+  FAIL 0 → PASS WITH FIXES 92 / FAIL 92 (mediums); ai-chatbot PASS 100 →
+  PASS 100; Hono FAIL 0 → PASS 100 (16 info); PocketBase FAIL 0 →
+  PASS WITH FIXES 92 / FAIL 92 (mediums); Dub FAIL 0 → FAIL 75 (one
+  hardcoded XOR key constant, intentionally public — suppression path).
+- Anti-weakening verified: seeded AWS key in source, service-role key
+  in client code, and `.env` with a real secret all still FAIL critical.
+
 ## [0.1.0] — foundation
 
 First foundation release. What exists:

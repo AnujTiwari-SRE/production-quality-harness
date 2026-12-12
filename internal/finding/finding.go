@@ -164,19 +164,35 @@ type Report struct {
 
 // ScoreFor computes a 0-100 score. It is a summary signal only; the
 // verdict, not the score, decides the gate.
+//
+// Formula (v0.2 calibration): each finding deducts by severity
+// (critical 25, high 10, medium 4, low 1, info 0), but the total
+// deduction from any single check ID is capped at 40. One noisy check
+// firing 89 times therefore cannot zero the score on its own — the
+// v0.1.0 behaviour, which made every real project score 0 and the
+// score useless for discrimination. Distinct problems still add up:
+// four different critical checks still reach 0.
 func ScoreFor(findings []Finding) int {
-	score := 100
+	const perCheckCap = 40
+	perCheck := map[string]int{}
 	for _, f := range findings {
 		switch f.Severity {
 		case SeverityCritical:
-			score -= 25
+			perCheck[f.ID] += 25
 		case SeverityHigh:
-			score -= 10
+			perCheck[f.ID] += 10
 		case SeverityMedium:
-			score -= 4
+			perCheck[f.ID] += 4
 		case SeverityLow:
-			score -= 1
+			perCheck[f.ID] += 1
 		}
+	}
+	score := 100
+	for _, deduction := range perCheck {
+		if deduction > perCheckCap {
+			deduction = perCheckCap
+		}
+		score -= deduction
 	}
 	if score < 0 {
 		return 0

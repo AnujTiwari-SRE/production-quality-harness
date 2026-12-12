@@ -1,6 +1,6 @@
 # Architecture — Production Quality Harness
 
-Status: v0.1.0 foundation. This document describes the design the foundation implements and the phases
+Status: v0.2.0 (foundation + third-party calibration). This document describes the design the foundation implements and the phases
 in [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md) extend. Where a capability is designed but not yet
 built, it says so. Evidence and caveats behind the design are in
 [RESEARCH-SUMMARY.md](RESEARCH-SUMMARY.md); source mapping and licence notes are in
@@ -201,7 +201,7 @@ Model-origin findings enter the same contract but capped: they can raise a warni
 investigation; they cannot by themselves produce a clean PASS, and a model cannot reclassify a
 deterministic finding's severity. The report also carries `excepted` findings (suppressed, with reason
 and expiry), `suppressed_count`, and `unknowns` (§5). A 0–100 score is included as a summary signal
-only; the verdict, not the score, decides the gate. There is no coverage-percentage gate and no score
+only; the verdict, not the score, decides the gate. Deductions are capped per check (40) so one noisy check cannot zero the score (v0.2 calibration). There is no coverage-percentage gate and no score
 threshold that substitutes for blocking findings.
 
 ## 5. Verdicts, suppressions, UNKNOWN
