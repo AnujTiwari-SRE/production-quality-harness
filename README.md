@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
-    <img src="docs/assets/logo-light.png" alt="production-quality-harness — launch only when ready" width="640">
-  </picture>
+  <img src="docs/assets/logo.png" alt="production-quality-harness — launch only when ready" width="220">
 </p>
 
 # Production Quality Harness
