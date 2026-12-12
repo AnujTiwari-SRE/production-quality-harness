@@ -1,0 +1,11 @@
+{
+    "_comment": "v0 EXAMPLE ONLY - no MCP server exists yet. 'pqh mcp' is a placeholder for a future command and will not run today. See README.md in this folder.",
+    "mcpServers": {
+        "production-quality-harness": {
+            "args": [
+                "mcp"
+            ],
+            "command": "pqh"
+        }
+    }
+}

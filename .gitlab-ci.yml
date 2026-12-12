@@ -1,0 +1,18 @@
+image: golang:1.26
+
+stages:
+  - test
+
+go:
+  stage: test
+  script:
+    - |
+      unformatted="$(gofmt -l .)"
+      if [ -n "$unformatted" ]; then
+        echo "These files need gofmt:"
+        echo "$unformatted"
+        exit 1
+      fi
+    - go vet ./...
+    - go build ./...
+    - go test ./...

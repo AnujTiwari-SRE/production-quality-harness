@@ -1,0 +1,39 @@
+{
+    "_comment": "Template - copy and fill in per host/project. Stores capabilities and lessons, never secrets or user data. See memory/README.md and skills/host-adaptation/SKILL.md.",
+    "adaptations": [
+        {
+            "adaptation": "",
+            "attribution": "model | agent-tools | context | permissions | environment",
+            "date": "YYYY-MM-DD",
+            "evidence": "",
+            "failure": "",
+            "verified": false
+        }
+    ],
+    "capabilities": {
+        "edit_files": null,
+        "mcp_tools": [],
+        "network_access": null,
+        "run_commands": null,
+        "subagents_or_fresh_context": null
+    },
+    "check_feedback": {
+        "_comment": "Per-check 'not-useful' counts from the user. Tunes wording/ordering/grouping only - never demotes a blocking check by itself (see anti-weakening rules).",
+        "not_useful_counts": {}
+    },
+    "host": {
+        "name": "",
+        "type": "cli | desktop | browser",
+        "version": ""
+    },
+    "known_weaknesses": [],
+    "model": {
+        "context_window_tokens": null,
+        "name": ""
+    },
+    "project": {
+        "profile": "prototype | public | paid",
+        "stack": ""
+    },
+    "schema_version": 1
+}

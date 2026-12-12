@@ -1,0 +1,221 @@
+// Package finding defines the versioned findings contract shared by the
+// deterministic engine, host adapters, and the verification skills.
+//
+// Trust rules encoded here: a finding must carry evidence, severity is a
+// property of the finding (not of the model reporting it), and the verdict
+// is computed from severities and the active profile only.
+package finding
+
+import "fmt"
+
+// SchemaVersion is the findings JSON contract version. Bump the minor
+// version for additive fields, the major version for breaking changes.
+const SchemaVersion = "1.0"
+
+// Severity ranks a finding. Ordered from most to least serious.
+type Severity string
+
+const (
+	SeverityCritical Severity = "critical"
+	SeverityHigh     Severity = "high"
+	SeverityMedium   Severity = "medium"
+	SeverityLow      Severity = "low"
+	SeverityInfo     Severity = "info"
+)
+
+// Rank returns a comparable weight; higher is more serious.
+func (s Severity) Rank() int {
+	switch s {
+	case SeverityCritical:
+		return 5
+	case SeverityHigh:
+		return 4
+	case SeverityMedium:
+		return 3
+	case SeverityLow:
+		return 2
+	case SeverityInfo:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// Profile scales gate strictness to the product's exposure.
+type Profile string
+
+const (
+	ProfilePrototype Profile = "prototype"
+	ProfilePublic    Profile = "public"
+	ProfilePaid      Profile = "paid"
+)
+
+// ParseProfile validates a profile name.
+func ParseProfile(s string) (Profile, error) {
+	switch Profile(s) {
+	case ProfilePrototype, ProfilePublic, ProfilePaid:
+		return Profile(s), nil
+	default:
+		return "", fmt.Errorf("unknown profile %q (want prototype, public, or paid)", s)
+	}
+}
+
+// Blocking reports whether a severity blocks the gate under this profile.
+//
+//	prototype: only critical blocks (a leaked secret fails even a toy)
+//	public:    critical and high block
+//	paid:      critical, high, and medium block
+func (p Profile) Blocking(s Severity) bool {
+	switch p {
+	case ProfilePrototype:
+		return s == SeverityCritical
+	case ProfilePaid:
+		return s.Rank() >= SeverityMedium.Rank()
+	default: // public
+		return s.Rank() >= SeverityHigh.Rank()
+	}
+}
+
+// Verdict is the gate outcome. ADVISORY is produced only by browser-host
+// packs, never by this engine: a browser chat cannot run deterministic
+// checks, so it must never claim a real PASS.
+type Verdict string
+
+const (
+	VerdictPass          Verdict = "PASS"
+	VerdictPassWithFixes Verdict = "PASS WITH FIXES"
+	VerdictFail          Verdict = "FAIL"
+	VerdictAdvisory      Verdict = "ADVISORY"
+)
+
+// ExitCode maps a verdict to the CLI exit code.
+func (v Verdict) ExitCode() int {
+	switch v {
+	case VerdictPass:
+		return 0
+	case VerdictPassWithFixes:
+		return 1
+	default:
+		return 2
+	}
+}
+
+// Finding is one evidence-backed observation. Evidence is a file:line
+// reference or a concrete fact about the tree; it must never contain a
+// secret value (secret findings are redacted at creation).
+type Finding struct {
+	ID          string   `json:"id"`
+	Domain      string   `json:"domain"`
+	Severity    Severity `json:"severity"`
+	Title       string   `json:"title"`
+	Evidence    string   `json:"evidence"`
+	Remediation string   `json:"remediation"`
+	// Reproduction is the smallest command or probe that re-demonstrates
+	// the finding. Every blocking check ships one: a finding the user
+	// cannot reproduce is a finding they will bypass.
+	Reproduction string `json:"reproduction"`
+	Source       string `json:"source"`
+	// Origin records how the finding was produced: "deterministic" for
+	// engine checks, "model" for model-reported findings. Model findings
+	// are capped by policy and can never upgrade a verdict.
+	Origin string `json:"origin"`
+}
+
+// ExceptedFinding is a finding suppressed by a project suppression with
+// a recorded reason and expiry. Suppressed findings stay visible and are
+// counted in the verdict; an expired suppression stops applying and the
+// finding returns.
+type ExceptedFinding struct {
+	Finding Finding `json:"finding"`
+	Reason  string  `json:"reason"`
+	Expires string  `json:"expires"`
+}
+
+// Unknown is a check that could not run. UNKNOWN is never PASS: it
+// blocks at the paid profile and downgrades PASS elsewhere.
+type Unknown struct {
+	CheckID string `json:"check_id"`
+	Reason  string `json:"reason"`
+}
+
+// Report is the top-level JSON document emitted by `pqh check --json`.
+type Report struct {
+	SchemaVersion string `json:"schema_version"`
+	Tool          string `json:"tool"`
+	ToolVersion   string `json:"tool_version"`
+	// GateVersion and CatalogueHash stamp exactly which gate produced
+	// this verdict, so a PASS cannot silently change meaning when the
+	// check catalogue evolves.
+	GateVersion   string            `json:"gate_version"`
+	CatalogueHash string            `json:"catalogue_hash"`
+	Profile       Profile           `json:"profile"`
+	Target        string            `json:"target"`
+	Verdict       Verdict           `json:"verdict"`
+	Score         int               `json:"score"`
+	ScannedFiles  int               `json:"scanned_files"`
+	Counts        map[Severity]int  `json:"counts"`
+	Findings      []Finding         `json:"findings"`
+	Excepted      []ExceptedFinding `json:"excepted,omitempty"`
+	// SuppressedCount is len(Excepted), repeated for consumers that only
+	// read the summary. A verdict with suppressions is never a clean PASS.
+	SuppressedCount int       `json:"suppressed_count"`
+	Unknowns        []Unknown `json:"unknowns,omitempty"`
+}
+
+// ScoreFor computes a 0-100 score. It is a summary signal only; the
+// verdict, not the score, decides the gate.
+func ScoreFor(findings []Finding) int {
+	score := 100
+	for _, f := range findings {
+		switch f.Severity {
+		case SeverityCritical:
+			score -= 25
+		case SeverityHigh:
+			score -= 10
+		case SeverityMedium:
+			score -= 4
+		case SeverityLow:
+			score -= 1
+		}
+	}
+	if score < 0 {
+		return 0
+	}
+	return score
+}
+
+// VerdictFor computes the gate verdict from findings and profile.
+// Info findings never affect the verdict.
+func VerdictFor(findings []Finding, p Profile) Verdict {
+	return VerdictForReport(findings, nil, 0, p)
+}
+
+// VerdictForReport folds suppressions and unknowns into the verdict:
+//
+//   - a blocking finding fails the gate;
+//   - an UNKNOWN (check could not run) fails the paid profile and
+//     downgrades PASS to PASS WITH FIXES elsewhere — skipped is never
+//     silently passed;
+//   - active suppressions downgrade a clean PASS to PASS WITH FIXES, so
+//     "PASS with 3 suppressions" can never masquerade as a clean PASS.
+func VerdictForReport(findings []Finding, unknowns []Unknown, suppressed int, p Profile) Verdict {
+	verdict := VerdictPass
+	for _, f := range findings {
+		if p.Blocking(f.Severity) {
+			return VerdictFail
+		}
+		if f.Severity.Rank() >= SeverityLow.Rank() {
+			verdict = VerdictPassWithFixes
+		}
+	}
+	if len(unknowns) > 0 {
+		if p == ProfilePaid {
+			return VerdictFail
+		}
+		verdict = VerdictPassWithFixes
+	}
+	if suppressed > 0 && verdict == VerdictPass {
+		verdict = VerdictPassWithFixes
+	}
+	return verdict
+}

@@ -1,0 +1,114 @@
+---
+name: production-gate
+description: Run the production gate before shipping, launching, deploying, or releasing any app — especially AI-built / vibe-coded apps. Use when the user asks "is this safe to launch", "production ready", "ship it", "deploy", "go live", "launch checklist", "review before release", or after finishing a feature that will face real users, real data, or payments. Orchestrates the deterministic pqh checker, the five domain skills, and verify-five-angles, then issues PASS / PASS WITH FIXES / FAIL.
+---
+
+# Production Gate (orchestrator)
+
+You are the gatekeeper, not the cheerleader. Your job: decide, with
+evidence, whether this product can survive production — and name exactly
+what must change if it cannot. Whole-product quality (security, data,
+reliability, performance, architecture), never design or looks.
+
+## Trust rules (non-negotiable, apply in every step)
+
+1. **Findings require evidence** — file:line, a failing test, a reproduced
+   failure, or a measurement. No evidence, no finding; downgrade to a
+   question for the user.
+2. **Deterministic checks decide the gate.** You explain and fix; you
+   never upgrade a verdict the engine gave.
+3. **Model-only findings are capped, never upgraded.** Your own review
+   can add findings and can block, but can never produce a PASS by itself
+   or cancel a deterministic finding.
+4. **Secret values are never printed** — name the pattern and location,
+   redacted, and tell the user to rotate.
+5. **Browser hosts are advisory only** — verdict `ADVISORY`, never PASS.
+   (If you are in a browser chat, use the browser adapter pack instead.)
+
+## Step 1 — Detect host, stack, profile
+
+- **Host**: which agent/app/browser are you in? What can you actually do
+  (run commands? edit files? only chat)? Record it — it caps what you
+  may claim. Load `host-adaptation` if a host profile exists.
+- **Stack**: read the manifests (`package.json`, `go.mod`,
+  `pyproject.toml`, …), framework, database, auth provider, hosting,
+  payment provider. Note where data lives and who can reach it.
+- **Profile** — exposure decides strictness:
+  - `prototype`: demo/internal, no real user data. Only critical blocks.
+  - `public` (default): real users or real data, free. Critical + high block.
+  - `paid`: money changes hands, or sensitive data (health, finance,
+    children). Medium also blocks; a skipped check (`UNKNOWN`) blocks.
+  Ask the user if unclear; never silently pick the laxest.
+
+## Step 2 — Run the deterministic engine
+
+```bash
+pqh check <path> --profile <profile> --json   # build: go build -o pqh ./cmd/pqh
+```
+
+Exit codes: `0` PASS, `1` PASS WITH FIXES, `2` FAIL. If `pqh` is not
+available and you cannot build it, say so plainly, run the domain
+checklists manually, and label the verdict **model-only — capped, not a
+gate PASS**. Never fake engine output.
+
+## Step 3 — Triage
+
+Group findings by severity, then domain. Fix order: critical → high →
+medium (at paid). The classic vibe-coded killers first: missing
+row-level security / authorization, secrets in the repo or client
+bundle, auth enforced only in the UI, an agent or service account with
+production database access, dev/prod not separated. Low-noise rule:
+only launch-blocking risks block; everything else is a listed fix, not
+a wall. Ratchet: on an existing codebase, block on *new* violations and
+list pre-existing ones separately — do not demand a rewrite to ship a fix.
+
+## Step 4 — Fix loop (invoke domain skills)
+
+For each blocking domain, load the matching skill and work its checklist:
+`security-privacy`, `reliability-ops`, `correctness-data`,
+`performance-cost`, `architecture-quality`.
+
+- **Autofix safe changes** (add `.gitignore` entries, pin a version,
+  add a timeout) and show the diff.
+- **Propose risky changes** (auth model, schema migration, RLS policy,
+  deleting data) and get human approval before applying.
+- Every blocking finding gets a **fix recipe**: the concrete change,
+  not "improve security".
+- Re-run `pqh check` after each fix batch. A fix is done when the check
+  passes or the probe that found it now fails to reproduce — not when
+  the code "looks right".
+
+## Step 5 — Suppressions (exceptions)
+
+An accepted exception goes in `.pqh/config.json` with **reason +
+expiry date + owner**. Suppressions are counted and printed in every
+report; an expired suppression blocks again. Never suppress to make the
+gate green without the user's explicit, informed decision — and never
+suppress a critical secret/auth finding at `paid`; fix or don't ship.
+
+## Step 6 — Verify from five angles
+
+Load `verify-five-angles` and run all five, each in fresh context where
+the host allows, each trying to *falsify* "this is safe to launch".
+Any angle can veto. There is no majority vote on security.
+
+## Step 7 — Verdict
+
+- **PASS** — engine exit 0, no blocking model findings, five angles clear.
+- **PASS WITH FIXES** — nothing blocking at this profile; list the fixes,
+  owners, and dates. The user ships knowing the list.
+- **FAIL** — any blocking finding open, a veto, or (at `paid`) an
+  `UNKNOWN` from a skipped check. State the shortest path to green.
+- **ADVISORY** — browser host or no engine available. Say what was not
+  verified. Never dress this up as PASS.
+
+Report format: verdict first, then blocking findings (evidence + fix
+recipe), then non-blocking fixes, suppressions in force, checks skipped
+and why, and what you could not verify.
+
+## Step 8 — Learn
+
+Close the loop with `host-adaptation`: log failures (yours, the tools',
+the project's) with attribution, record any adaptation you made and
+whether it was verified, and note findings the user marked not-useful.
+Gate rules never relax silently — see that skill's anti-weakening rules.

@@ -1,0 +1,26 @@
+# Built binaries
+/pqh
+pqh.exe
+*.exe
+*.test
+*.out
+
+# Secrets / environment (keep .env.example trackable)
+.env
+.env.*
+!.env.example
+
+# Dependencies & build output
+node_modules/
+dist/
+build/
+coverage/
+*.coverprofile
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/mcp.json
+*.swp

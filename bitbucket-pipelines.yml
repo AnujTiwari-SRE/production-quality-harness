@@ -1,0 +1,17 @@
+image: golang:1.26
+
+pipelines:
+  default:
+    - step:
+        name: Go checks
+        script:
+          - |
+            unformatted="$(gofmt -l .)"
+            if [ -n "$unformatted" ]; then
+              echo "These files need gofmt:"
+              echo "$unformatted"
+              exit 1
+            fi
+          - go vet ./...
+          - go build ./...
+          - go test ./...
