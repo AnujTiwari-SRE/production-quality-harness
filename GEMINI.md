@@ -24,6 +24,17 @@ go build -o /tmp/pqh ./cmd/pqh   # binary outside the tree, or the gate scans it
 # exit 0 PASS, 1 PASS WITH FIXES, 2 FAIL
 ```
 
+## Auto-trigger: deploy words run the gate first
+
+When the user says deploy, launch, ship, publish, release, or go
+live, run the production gate BEFORE helping deploy — do not wait
+to be asked. A FAIL blocks deploy help until blocking findings are
+fixed; shipping past a FAIL requires the user's explicit override,
+recorded with the verdict and blocking findings. PASS WITH FIXES
+may proceed with fixes/owners/dates listed. Offer `pqh init` (CI +
+pre-push hook) and, for legacy projects, the baseline ratchet
+(`--write-baseline`; critical secret/auth at paid never baselines).
+
 ## Trust rules (non-negotiable)
 
 - Findings require evidence (file:line, failing test, reproduced

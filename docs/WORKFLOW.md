@@ -67,7 +67,10 @@ a readiness gate lightweight enough to actually run [AWS ORR].
 ```bash
 pqh check /path/to/app                 # human report
 pqh check /path/to/app --json          # findings contract for CI/agents
-pqh catalogue                          # what will be checked, by domain
+pqh check /path/to/app --quiet         # blocking findings only
+pqh init /path/to/app                  # CI workflow + pre-push hook + config
+pqh check /path/to/app --write-baseline  # ratchet: only new findings block
+pqh catalogue                          # what will be checked, by domain (41 checks, incl. IaC)
 ```
 
 The report groups findings by domain (security-privacy, reliability-ops, correctness-data,

@@ -181,6 +181,19 @@ type Report struct {
 	// FindingsOmitted counts findings beyond the per-check emission
 	// cap, by check ID. Counts above always include them.
 	FindingsOmitted map[string]int `json:"findings_omitted,omitempty"`
+	// Baselined findings (additive, schema 1.0): pre-existing
+	// findings recorded in .pqh/baseline.json. They do not block
+	// (except critical secret/auth checks at paid, which are never
+	// baselined), but they are listed with original severity,
+	// counted, cap the score at 94, and prevent a clean PASS when
+	// any is critical/high. Baseline is a ratchet, not forgiveness.
+	Baselined []Finding `json:"baselined"`
+	// BaselinedCount is len(Baselined), repeated for summary readers.
+	BaselinedCount int `json:"baselined_count"`
+	// BaselineApplied: a baseline file was read and applied.
+	// BaselineWritten: this run wrote/refreshed the baseline file.
+	BaselineApplied bool `json:"baseline_applied"`
+	BaselineWritten bool `json:"baseline_written"`
 }
 
 // ScoreFor computes a 0-100 score. It is a summary signal only; the

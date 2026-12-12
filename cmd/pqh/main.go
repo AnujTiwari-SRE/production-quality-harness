@@ -11,6 +11,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -31,6 +32,8 @@ func run(args []string) int {
 	switch args[0] {
 	case "check":
 		return runCheck(args[1:])
+	case "init":
+		return runInit(args[1:])
 	case "catalogue", "hosts", "version", "--version", "-v":
 		if len(args) > 1 {
 			fmt.Fprintf(os.Stderr, "pqh: %s takes no arguments\n", args[0])
@@ -59,8 +62,10 @@ func usage(w *os.File) {
 	fmt.Fprint(w, `pqh — production-quality gate checker
 
 Usage:
-  pqh check <path> [--profile prototype|public|paid] [--json]
+  pqh check <path> [--profile prototype|public|paid] [--json] [--quiet]
+                   [--baseline[=<path>]] [--write-baseline]
   pqh check -- <path-starting-with-dash>
+  pqh init [path]
   pqh catalogue
   pqh hosts
   pqh version
@@ -75,6 +80,8 @@ func runCheck(args []string) int {
 	var path string
 	var profile finding.Profile
 	asJSON := false
+	quiet := false
+	opts := check.Options{}
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--":
@@ -98,6 +105,27 @@ func runCheck(args []string) int {
 			profile = p
 		case args[i] == "--json":
 			asJSON = true
+		case args[i] == "--quiet":
+			quiet = true
+		case args[i] == "--write-baseline":
+			opts.WriteBaseline = true
+		case args[i] == "--baseline":
+			// Optional value: consume the next arg only if it is
+			// not a flag and a path was already given, so
+			// `pqh check --baseline .` still treats . as the path
+			// and auto-detects .pqh/baseline.json.
+			if path != "" && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				opts.BaselinePath = args[i]
+			}
+		case strings.HasPrefix(args[i], "--baseline="):
+			opts.BaselinePath = strings.TrimPrefix(args[i], "--baseline=")
+			if opts.BaselinePath == "" {
+				fmt.Fprintln(os.Stderr, "pqh: --baseline= requires a path")
+				return 2
+			}
+		case args[i] == "--no-baseline":
+			opts.NoBaseline = true
 		case strings.HasPrefix(args[i], "--profile="):
 			p, err := finding.ParseProfile(strings.TrimPrefix(args[i], "--profile="))
 			if err != nil {
@@ -118,7 +146,7 @@ func runCheck(args []string) int {
 	if path == "" {
 		path = "."
 	}
-	report, err := check.Run(path, profile)
+	report, err := check.RunWithOptions(path, profile, opts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "pqh:", err)
 		return 2
@@ -131,30 +159,54 @@ func runCheck(args []string) int {
 			return 2
 		}
 	} else {
-		printReport(report)
+		printReport(os.Stdout, report, quiet)
 	}
 	return report.Verdict.ExitCode()
 }
 
-func printReport(r *finding.Report) {
-	fmt.Printf("Production gate: %s  (profile: %s, score: %d/100, %d files scanned)\n",
+func printReport(w io.Writer, r *finding.Report, quiet bool) {
+	fmt.Fprintf(w, "Production gate: %s  (profile: %s, score: %d/100, %d files scanned)\n",
 		r.Verdict, r.Profile, r.Score, r.ScannedFiles)
-	fmt.Printf("Gate version %s, catalogue %s, suppressions: %d, unknowns: %d\n",
+	fmt.Fprintf(w, "Gate version %s, catalogue %s, suppressions: %d, unknowns: %d\n",
 		r.GateVersion, r.CatalogueHash, r.SuppressedCount, len(r.Unknowns))
-	fmt.Printf("Coverage: %d files seen, %d content-scanned, %d unscanned binary assets, skipped dirs: %s\n",
+	fmt.Fprintf(w, "Coverage: %d files seen, %d content-scanned, %d unscanned binary assets, skipped dirs: %s\n",
 		r.FilesSeen, r.ScannedFiles, r.UnscannedFiles, strings.Join(r.SkippedDirs, ", "))
 	for id, n := range r.FindingsOmitted {
-		fmt.Printf("  note: %d further %s findings omitted from listing (counts include them)\n", n, id)
+		fmt.Fprintf(w, "  note: %d further %s findings omitted from listing (counts include them)\n", n, id)
 	}
 	for _, u := range r.Unknowns {
-		fmt.Printf("  UNKNOWN %s: %s\n", u.CheckID, u.Reason)
+		fmt.Fprintf(w, "  UNKNOWN %s: %s\n", u.CheckID, u.Reason)
 	}
-	if len(r.Findings) == 0 {
-		fmt.Println("No findings. Deterministic checks passed; run the five-angle verification before shipping.")
+	if len(r.Findings) == 0 && len(r.Baselined) == 0 {
+		fmt.Fprintln(w, "No findings. Deterministic checks passed; run the five-angle verification before shipping.")
+	}
+	shown := r.Findings
+	if quiet {
+		shown = nil
+		hidden := map[finding.Severity]int{}
+		for _, f := range r.Findings {
+			if r.Profile.Blocking(f.Severity) {
+				shown = append(shown, f)
+			} else {
+				hidden[f.Severity]++
+			}
+		}
+		total := 0
+		var parts []string
+		for _, sev := range []finding.Severity{finding.SeverityCritical, finding.SeverityHigh, finding.SeverityMedium, finding.SeverityLow, finding.SeverityInfo} {
+			if hidden[sev] > 0 {
+				parts = append(parts, fmt.Sprintf("%d %s", hidden[sev], sev))
+				total += hidden[sev]
+			}
+		}
+		if total > 0 {
+			fmt.Fprintf(w, "  quiet: %d non-blocking finding(s) hidden (%s); run without --quiet or with --json for the full list\n",
+				total, strings.Join(parts, ", "))
+		}
 	}
 	domains := map[string][]finding.Finding{}
 	var order []string
-	for _, f := range r.Findings {
+	for _, f := range shown {
 		if _, seen := domains[f.Domain]; !seen {
 			order = append(order, f.Domain)
 		}
@@ -162,17 +214,68 @@ func printReport(r *finding.Report) {
 	}
 	sort.Strings(order)
 	for _, domain := range order {
-		fmt.Printf("\n[%s]\n", domain)
+		fmt.Fprintf(w, "\n[%s]\n", domain)
 		for _, f := range domains[domain] {
-			fmt.Printf("  %-8s %s %s\n", strings.ToUpper(string(f.Severity)), f.ID, f.Title)
-			fmt.Printf("           evidence: %s\n", f.Evidence)
-			fmt.Printf("           fix: %s\n", f.Remediation)
-			fmt.Printf("           source: %s\n", f.Source)
+			fmt.Fprintf(w, "  %-8s %s %s\n", strings.ToUpper(string(f.Severity)), f.ID, f.Title)
+			fmt.Fprintf(w, "           evidence: %s\n", f.Evidence)
+			fmt.Fprintf(w, "           fix: %s\n", f.Remediation)
+			fmt.Fprintf(w, "           source: %s\n", f.Source)
 		}
 	}
 	for _, ex := range r.Excepted {
-		fmt.Printf("\nSuppressed %s (%s) until %s: %s\n", ex.Finding.ID, ex.Finding.Evidence, ex.Expires, ex.Reason)
+		fmt.Fprintf(w, "\nSuppressed %s (%s) until %s: %s\n", ex.Finding.ID, ex.Finding.Evidence, ex.Expires, ex.Reason)
 	}
+	if r.BaselineWritten {
+		fmt.Fprintln(w, "\nBaseline written to .pqh/baseline.json (ratchet: only new findings block from now on).")
+	}
+	if len(r.Baselined) > 0 {
+		critHigh := 0
+		for _, f := range r.Baselined {
+			if f.Severity.Rank() >= finding.SeverityHigh.Rank() {
+				critHigh++
+			}
+		}
+		fmt.Fprintf(w, "\nBaselined pre-existing findings: %d (%d critical/high) — listed, counted, not blocking (except critical secret/auth at paid). Baseline is a ratchet, not forgiveness: fix them and shrink .pqh/baseline.json.\n",
+			len(r.Baselined), critHigh)
+		if !quiet {
+			for _, f := range r.Baselined {
+				fmt.Fprintf(w, "  BASELINED %-8s %s %s\n", strings.ToUpper(string(f.Severity)), f.ID, f.Title)
+				fmt.Fprintf(w, "           evidence: %s\n", f.Evidence)
+			}
+		}
+	}
+}
+
+func runInit(args []string) int {
+	path := "."
+	if len(args) > 1 {
+		fmt.Fprintln(os.Stderr, "pqh: init takes at most one path")
+		return 2
+	}
+	if len(args) == 1 {
+		if strings.HasPrefix(args[0], "-") {
+			fmt.Fprintf(os.Stderr, "pqh: unknown flag %q\n", args[0])
+			return 2
+		}
+		path = args[0]
+	}
+	res, err := check.Init(path)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "pqh:", err)
+		return 2
+	}
+	for _, f := range res.Written {
+		fmt.Println("wrote  ", f)
+	}
+	for _, f := range res.Skipped {
+		fmt.Println("skipped", f)
+	}
+	if len(res.Written) == 0 {
+		fmt.Println("Nothing to do: gate wiring already present (existing files are never overwritten).")
+	} else {
+		fmt.Println("Gate wired in: CI fails only on FAIL; the pre-push hook blocks only on FAIL (PASS WITH FIXES never blocks).")
+	}
+	return 0
 }
 
 func printHosts() {

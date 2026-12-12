@@ -20,7 +20,7 @@ failure behaviour, deploy and rollback, observability, performance, cost,
 and whether another engineer (or agent) can safely change the code in six
 months.
 
-**Status: v0.3.0 — foundation, calibration, and a 4-angle audit hardening pass.** The deterministic checker, eight skills,
+**Status: v0.4.0 — foundation, calibration, 4-angle audit hardening, IaC gate checks (Terraform/Ansible/Docker/compose), `pqh init`, quiet mode, and the baseline ratchet.** The deterministic checker, eight skills,
 CLI installers, browser advisory pack, and CI are real and tested. The
 MCP server (desktop tier), deep per-stack probes, and the automated
 learning loop are not built yet — they are labelled as such everywhere,
@@ -134,6 +134,8 @@ Explicitly:
 | **Database / data integrity** | Google SRE data-integrity practice ("what you read is what you wrote"), critical-state and pipeline access control; Amazon cell architecture and dependency isolation capping blast radius ([Well-Architected / resilience](https://docs.aws.amazon.com/whitepapers/latest/aws-operational-resilience/how-aws-maintains-operational-resilience-and-continuity-of-service.html)); industry expand-contract migration discipline (industry guide, not a big-tech primary source) | RLS/policies on every table with an unauthenticated probe as proof (deep probing is v1; v0 flags missing RLS evidence as a labelled hint); dev/prod data and keys separated at every profile; migrations versioned, reversible, expand-contract (add → dual-write/backfill → switch → contract in a later release); backups that have actually been restored, with a drill timestamp. | Prototype: dev/prod separation blocks. Public: RLS/authz and backup block. Paid: restore drills, tenant-isolation tests, migration lint. |
 | **Performance / scale / cost** | Google SRE overload, cascading-failure, and load-balancing practice; Netflix full-cycle ownership — teams operate what they build, including performance bugs and capacity (secondary summary); Amazon operational-excellence practice | Perf budgets instead of vibes: very large files, N+1/worst-query heuristics, pagination, cache headers, load smoke, and — critical for AI-built apps — spend caps and billing alerts so an abuse path or a runaway API bill is a finding before it is an invoice. Graceful degradation: a non-critical dependency failing must not take the product down. | Prototype: warns. Public: spend caps block, perf warns. Paid: budgets, load smoke, and cost-per-user sanity block. |
 | **Launch readiness** | Amazon Operational Readiness Reviews (ORR): readiness questions distilled from incident learnings (COEs), self-service by workload, residual risk tracked, and only risks that would block general availability are included so the review stays lightweight ([AWS ORR whitepaper](https://docs.aws.amazon.com/wellarchitected/latest/operational-readiness-reviews/operational-readiness-reviews.pdf?did=wp_card), all rights reserved — mechanism paraphrased, questions never copied); Google launch coordination checklists whose items trace to past disasters | This harness is the scaled-down ORR for a solo/small-team product: a readiness gate whose questions come from observed failures, only launch-blocking risks block, residual risk is explicit (suppressions with reason and expiry, counted in the verdict), and every incident adds a check so the same failure cannot recur silently. | Prototype/public/paid profiles are the readiness bar, rising with exposure. |
+
+| **Infrastructure as code** | CIS Benchmarks (AWS/Docker) and vendor documentation for Terraform, Ansible, Docker, and Compose — paraphrased with citation, never copied | Terraform, Ansible, Dockerfiles, and docker-compose are measured by the same gate as app code (`PQH-IAC-001`…`016`): public admin/database exposure, wildcard IAM, committed state, unencrypted storage, plaintext secrets, privileged containers, docker.sock mounts, unverified downloads. Only launch-blocking shapes block; the rest warn. | Prototype: critical IaC exposure blocks. Public: high blocks. Paid: medium (pinning, `.dockerignore`) blocks too. |
 
 ### Licence notes on the references
 
@@ -342,7 +344,7 @@ dependency supply chain of its own to audit. Pick whichever route fits:
 ```bash
 go install github.com/AnujTiwari-SRE/production-quality-harness/cmd/pqh@latest
 pqh version
-# pqh 0.3.0 (findings schema 1.0)
+# pqh 0.4.0 (findings schema 1.0)
 ```
 
 **2. Clone and build from source** — the same tree lives on all three
@@ -360,7 +362,7 @@ go build -o pqh ./cmd/pqh
 **3. Release binaries:** download `pqh` for Linux, macOS, or Windows
 (amd64 + arm64) from the
 [GitHub releases page](https://github.com/AnujTiwari-SRE/production-quality-harness/releases)
-— first release: **v0.3.0**. Each release publishes SHA-256 checksums
+— first release: **v0.3.0**; current: **v0.4.0**. Each release publishes SHA-256 checksums
 in `checksums.txt`; verify the checksum before running one. A gate you
 cannot verify is not a gate.
 
@@ -381,7 +383,8 @@ help` prints the same list.
 
 | Command | What it does |
 |---|---|
-| `pqh check <path> [--profile prototype\|public\|paid] [--json]` | Run the deterministic gate on a tree (path defaults to `.`, profile defaults to `public`; `.pqh/config.json` may only raise strictness, never lower it — CI should pass `--profile` explicitly). `--profile=<name>` also works. |
+| `pqh check <path> [--profile prototype\|public\|paid] [--json] [--quiet] [--baseline[=<path>]] [--write-baseline] [--no-baseline]` | Run the deterministic gate on a tree (path defaults to `.`, profile defaults to `public`; `.pqh/config.json` may only raise strictness, never lower it — CI should pass `--profile` explicitly). `--profile=<name>` also works. `--quiet` shows only blocking findings plus a hidden-count summary (JSON and verdict unchanged). `--write-baseline` records current findings in `.pqh/baseline.json` (line-content hashes, never secret values); later runs auto-detect it and block only on **new** findings — the ratchet for existing projects. Baselined findings stay listed and counted, cap the score at 94, baselined critical/high prevents a clean PASS, and critical secret/auth checks never baseline away at `paid`. Baseline is a ratchet, not forgiveness. |
+| `pqh init [path]` | Wire the gate into the path you already take: writes `.github/workflows/production-gate.yml` (SHA-pinned actions, fails only on FAIL), `.git/hooks/pre-push` (blocks only on FAIL, never on PASS WITH FIXES; no-op if `pqh` is not installed), and `.pqh/config.json`. Never overwrites existing files — reports them skipped. Idempotent. |
 | `pqh catalogue` | List every check with domain and severity, plus the gate version and catalogue hash stamped on verdicts. |
 | `pqh hosts` | Supported hosts (CLI agents, desktop, browser) and where skills install for each. |
 | `pqh version` (also `--version`, `-v`) | Print tool and findings-schema versions. |
@@ -400,6 +403,9 @@ suppressions](#profiles-verdicts-exit-codes-suppressions).
 ./pqh check /path/to/your/app                 # public profile (default)
 ./pqh check /path/to/your/app --profile paid  # stricter: medium blocks
 ./pqh check /path/to/your/app --json          # machine-readable report
+./pqh check /path/to/your/app --quiet         # blocking findings only
+./pqh init /path/to/your/app                  # CI + pre-push hook wiring
+./pqh check /path/to/your/app --write-baseline  # ratchet legacy findings
 ./pqh hosts                                   # supported hosts + install targets
 ./pqh catalogue                               # every check, severity, gate hash
 ```
@@ -408,8 +414,8 @@ Real output on this repository itself, at the strictest profile:
 
 ```text
 $ ./pqh check . --profile paid
-Production gate: PASS  (profile: paid, score: 100/100, 89 files scanned)
-Gate version 0.3.0, catalogue 446034d465347242, suppressions: 0, unknowns: 0
+Production gate: PASS  (profile: paid, score: 100/100, 111 files scanned)
+Gate version 0.4.0, catalogue dcbeb2a9a4ddfb5a, suppressions: 0, unknowns: 0
 
 [security-privacy]
   INFO     PQH-SEC-001 Credential assignment in test/fixture context (downgraded, not blocking)
@@ -417,7 +423,7 @@ Gate version 0.3.0, catalogue 446034d465347242, suppressions: 0, unknowns: 0
            ...
 ```
 
-One info finding, on our own calibration test's dummy password — visible
+Two info findings, on our own tests' dummy credential assignments — visible
 and counted, not blocking, exactly as designed. Real output on the
 deliberately broken fixture (`testdata/badapp`,
 trimmed — the full report lists every finding with evidence, fix, and
@@ -426,7 +432,7 @@ source):
 ```text
 $ ./pqh check testdata/badapp --profile public
 Production gate: FAIL  (profile: public, score: 39/100, 2 files scanned)
-Gate version 0.3.0, catalogue 446034d465347242, suppressions: 0, unknowns: 0
+Gate version 0.4.0, catalogue dcbeb2a9a4ddfb5a, suppressions: 0, unknowns: 0
 
 [security-privacy]
   CRITICAL PQH-SEC-001 Possible committed secret (hardcoded credential assignment)
@@ -449,7 +455,7 @@ And the known-good fixture:
 ```text
 $ ./pqh check testdata/goodapp --profile paid
 Production gate: PASS  (profile: paid, score: 100/100, 8 files scanned)
-Gate version 0.3.0, catalogue 446034d465347242, suppressions: 0, unknowns: 0
+Gate version 0.4.0, catalogue dcbeb2a9a4ddfb5a, suppressions: 0, unknowns: 0
 No findings. Deterministic checks passed; run the five-angle verification before shipping.
 ```
 
@@ -526,6 +532,13 @@ jobs:
           if [ "$code" -eq 2 ]; then exit 1; fi
 ```
 
+Or let the tool wire it: `pqh init` writes that workflow (SHA-pinned),
+a pre-push hook, and `.pqh/config.json`, never overwriting existing
+files. Inside an agent, the production-gate skill auto-triggers on
+deploy/launch/ship/publish/release/go-live: the gate runs **before**
+deploy help, a FAIL blocks it, and shipping past a FAIL needs the
+user's explicit, recorded override.
+
 The same exit-code contract works unchanged in GitLab CI and Bitbucket
 Pipelines. This repository's own CI (GitHub Actions, GitLab CI,
 Bitbucket Pipelines) runs gofmt, vet, build, and tests on Go 1.26;
@@ -558,12 +571,12 @@ Verdicts:
   statement that nothing was verified.
 
 The 0–100 score is a summary signal only. The verdict, not the score,
-decides the gate. Formula (v0.3.0): each finding deducts by severity
+decides the gate. Formula (v0.4.0): each finding deducts by severity
 (critical 25, high 10, medium 4, low 1, info 0), but the total deduction
 from any single check is capped at 40 — one noisy check firing 89 times
 cannot zero the score on its own, while four distinct critical checks
 still can. Caps keep the score honest: UNKNOWNs cap it at 89, active
-suppressions at 94, and a FAIL verdict at 74 — a FAIL never displays
+suppressions and an active baseline at 94, and a FAIL verdict at 74 — a FAIL never displays
 100. There is no coverage-percentage gate.
 
 Project config lives in `.pqh/config.json`, reviewed like code. It may
@@ -602,8 +615,8 @@ PASS WITH FIXES. Unknown config fields are rejected.
 
 ## Check catalogue (v0)
 
-25 deterministic checks in gate 0.3.0 (catalogue hash
-`446034d465347242`, which also covers a detection-logic version — bumped whenever detection behaviour changes, so a PASS cannot silently change meaning; the hash proves which catalogue+logic ran, not that the binary is unmodified). Catalogue severities are ceilings: calibration may emit below them (info in test context), never above. Run `./pqh catalogue` for the live list — it is the
+41 deterministic checks in gate 0.4.0 (catalogue hash
+`dcbeb2a9a4ddfb5a`, which also covers a detection-logic version — bumped whenever detection behaviour changes, so a PASS cannot silently change meaning; the hash proves which catalogue+logic ran, not that the binary is unmodified). Catalogue severities are ceilings: calibration may emit below them (info in test context), never above. Run `./pqh catalogue` for the live list — it is the
 source of truth, and any change to it changes the hash stamped on every
 verdict.
 
@@ -636,6 +649,29 @@ cover `node_modules` (medium) · `PQH-ARC-004` high TODO/FIXME density
 
 **Performance & cost** — `PQH-PERF-001` very large file in the tree
 (medium).
+
+**Infrastructure as code** — Terraform: `PQH-IAC-001` public exposure
+(S3 public ACL, security group 0.0.0.0/0 to admin/all ports, RDS
+publicly accessible; critical) · `PQH-IAC-002` IAM Action * on
+Resource * (critical) · `PQH-IAC-003` committed `.tfstate` or
+hardcoded credential (critical) · `PQH-IAC-004` unencrypted
+RDS/EBS storage (high) · `PQH-IAC-005` no Terraform/provider version
+pinning (medium). Ansible: `PQH-IAC-006` curl|sh, mode 0777, or
+host-key checking off (high; variable interpolation into shell is
+medium) · `PQH-IAC-007` secret task without `no_log` (high) or
+security task with `ignore_errors` (medium) · `PQH-IAC-008`
+plain-text password in vars (critical). Docker: `PQH-IAC-009`
+curl|sh or remote `ADD` without checksum (high) · `PQH-IAC-010`
+plain-text secret in Docker/compose environment (critical) ·
+`PQH-IAC-011` `COPY .` with no `.dockerignore` (medium) ·
+`PQH-IAC-012` unpinned apt packages (info only). Compose:
+`PQH-IAC-013` privileged / docker.sock / host-root mount (critical)
+· `PQH-IAC-014` host networking, public admin/database port, or
+SYS_ADMIN/ALL capability (high) · `PQH-IAC-015` image floats on
+`:latest` (medium) · `PQH-IAC-016` no restart policy (low).
+References: CIS Benchmarks and vendor docs, paraphrased. Fixtures:
+`testdata/iac-bad` must FAIL with these IDs; `testdata/iac-good`
+must PASS clean at paid.
 
 This v0 catalogue is generic plus JS/TS-aware and deliberately shallow
 compared to the roadmap. Deep checks — live RLS/authz probing against
@@ -671,7 +707,7 @@ What backs the claims above, and what does not:
   (it does, 100/100 at paid). These are release blockers for this repo
   itself.
 - **Self-gate.** This repository passes its own gate at the strictest
-  profile: PASS, 100/100, 89 files scanned, 0 suppressions, 0 unknowns, 1 info finding on our own calibration test
+  profile: PASS, 100/100, 111 files scanned, 0 suppressions, 0 unknowns, 2 info findings on our own tests
   (output above, reproducible with `./pqh check . --profile paid`).
 - **A real false positive, found and fixed.** During the self-gate, the
   public-env secret check fired on the engine's own detection strings in
@@ -727,7 +763,7 @@ What backs the claims above, and what does not:
 
 ## Honest status and limitations
 
-**Built and tested (v0.3.0):** deterministic engine with 25 checks,
+**Built and tested (v0.4.0):** deterministic engine with 41 checks (incl. 16 IaC), `pqh init`, `--quiet`, baseline ratchet,
 profiles, verdicts, suppressions, UNKNOWN semantics, JSON findings
 contract v1.0 with gate-version/catalogue-hash stamps; eight skills
 (orchestrator, five-angle verifier, five domain skills, host-adaptation);
@@ -762,7 +798,7 @@ research summary docs.
 ## Repository layout and docs
 
 ```
-cmd/pqh/            CLI entry point (check, hosts, version, catalogue)
+cmd/pqh/            CLI entry point (check, init, hosts, version, catalogue)
 internal/check/     deterministic checks + seeded-fault tests
 internal/finding/   versioned findings contract + verdict logic
 skills/             production-gate (orchestrator), verify-five-angles,
@@ -775,7 +811,7 @@ scripts/            install.sh / install.ps1
 memory/             host-profile and lessons templates
 docs/               ARCHITECTURE, WORKFLOW, IMPLEMENTATION-PLAN,
                     REFERENCES, RESEARCH-SUMMARY
-testdata/           badapp (must FAIL) and goodapp (must PASS) fixtures
+testdata/           badapp/iac-bad (must FAIL), goodapp/iac-good (must PASS)
 .github/            CI, release, and CodeQL workflows; issue/PR
                     templates; CODEOWNERS; Dependabot
 .gitlab/            issue and merge-request templates
@@ -801,7 +837,7 @@ Start here depending on what you want:
 
 | Phase | Scope | Exit evidence |
 |---|---|---|
-| **v0 — Foundation** (this release) | Engine, 25 checks, 8 skills, installers, browser pack, MCP examples, templates, CI, docs | badapp FAILs, goodapp PASSes, self-gate PASS, seeded-fault tests green |
+| **v0 — Foundation** (this release) | Engine, 41 checks, 8 skills, installers, browser pack, MCP examples, templates, CI, docs | badapp FAILs, goodapp PASSes, self-gate PASS, seeded-fault tests green |
 | **v1 — JS/TS + Supabase depth** | RLS/policy inspection, unauthenticated and low-privilege probes against user-named staging, authz matrix test generation, bundle secret scanning, route auth inventory, env separation | Seeded fixtures for each observed failure class FAIL with reproductions; known-good fixture PASSes; false-positive rate measured before new checks block |
 | **v2 — Backend & database depth** | API authn/authz and validation checks, IDOR patterns, migration expand-contract lint, backup/restore-drill checks, dependency vuln/licence scanning, high-confidence SAST, perf budgets, spend caps | Every domain has a blocking check at paid with a seeded-fault fixture |
 | **v3 — MCP server & desktop tier** | Engine exposed over MCP with scoped permissions, known-answer self-test on startup, five-angle orchestration per host capability | Identical verdicts to CLI on the same tree in at least two desktop hosts |

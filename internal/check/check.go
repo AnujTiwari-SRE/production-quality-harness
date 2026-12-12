@@ -25,14 +25,14 @@ import (
 // ToolVersion is reported in every report. It is a var so release
 // builds can stamp it from the tag:
 // -ldflags "-X github.com/AnujTiwari-SRE/production-quality-harness/internal/check.ToolVersion=X.Y.Z"
-var ToolVersion = "0.3.0"
+var ToolVersion = "0.4.0"
 
 // LogicVersion versions detection logic itself. It is folded into
 // CatalogueHash and MUST be bumped whenever detection behaviour
 // changes, so a PASS cannot silently change meaning. The hash proves
 // which catalogue+logic version ran; it does not prove the binary
 // was built from unmodified source.
-const LogicVersion = "3"
+const LogicVersion = "4"
 
 // Config is the optional project config at .pqh/config.json.
 type Config struct {
@@ -105,6 +105,22 @@ func Catalogue() []CheckInfo {
 		{"PQH-PERF-001", "performance-cost", m, "Very large file in the tree"},
 		{"PQH-CONFIG-001", "architecture-quality", m, "Project config is unreadable"},
 		{"PQH-CONFIG-002", "architecture-quality", m, "Suppression invalid or expired"},
+		{"PQH-IAC-001", "security-privacy", c, "Terraform exposes admin/database/public storage to the internet"},
+		{"PQH-IAC-002", "security-privacy", c, "IAM policy grants Action * on Resource *"},
+		{"PQH-IAC-003", "security-privacy", c, "Terraform state committed or hardcoded credential"},
+		{"PQH-IAC-004", "security-privacy", h, "Terraform storage is not encrypted"},
+		{"PQH-IAC-005", "reliability-ops", m, "Terraform has no version pinning"},
+		{"PQH-IAC-006", "security-privacy", h, "Ansible unsafe execution (curl|sh, 0777, host keys off)"},
+		{"PQH-IAC-007", "security-privacy", h, "Ansible secret task without no_log / security task ignores errors"},
+		{"PQH-IAC-008", "security-privacy", c, "Plain-text password in Ansible variables"},
+		{"PQH-IAC-009", "security-privacy", h, "Dockerfile executes unverified downloaded code"},
+		{"PQH-IAC-010", "security-privacy", c, "Plain-text secret in Docker/compose environment"},
+		{"PQH-IAC-011", "security-privacy", m, "Dockerfile copies whole context with no .dockerignore"},
+		{"PQH-IAC-012", "reliability-ops", l, "apt-get install without version pins (info)"},
+		{"PQH-IAC-013", "security-privacy", c, "Compose service privileged / docker.sock / host root mount"},
+		{"PQH-IAC-014", "security-privacy", h, "Compose host network / public admin-db port / dangerous capability"},
+		{"PQH-IAC-015", "reliability-ops", m, "Compose image floats on :latest"},
+		{"PQH-IAC-016", "reliability-ops", l, "Compose services have no restart policy"},
 		{"PQH-SCAN-001", "reliability-ops", h, "Part of the tree could not be scanned (UNKNOWN)"},
 	}
 }
@@ -204,6 +220,11 @@ func (s *scanner) addPath(id string, sev finding.Severity, title, path, evidence
 // Repo config can never lower strictness below the public floor (S6):
 // the audited tree does not get to choose an easier gate.
 func Run(root string, profile finding.Profile) (*finding.Report, error) {
+	return RunWithOptions(root, profile, Options{})
+}
+
+// RunWithOptions is Run plus baseline handling (see baseline.go).
+func RunWithOptions(root string, profile finding.Profile, opts Options) (*finding.Report, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -271,6 +292,7 @@ func Run(root string, profile finding.Profile) (*finding.Report, error) {
 	s.checkLargeFiles()
 	s.checkTodoDensity()
 	s.checkSupabaseHints()
+	s.checkIaC()
 	if len(s.files) == 0 && len(s.providerFiles) == 0 {
 		s.unknowns = append(s.unknowns, finding.Unknown{
 			CheckID: "PQH-SCAN-001",
@@ -282,11 +304,56 @@ func Run(root string, profile finding.Profile) (*finding.Report, error) {
 	findings, excepted := applyExceptions(s.findings, cfg.AllSuppressions(), s, profile)
 	sortFindings(findings)
 
+	// Baseline (ratchet): write first if asked, then apply. An
+	// invalid baseline is a CONFIG finding and is not applied.
+	baselinePath := opts.BaselinePath
+	if baselinePath == "" {
+		baselinePath = defaultBaselinePath(abs)
+	} else if !filepath.IsAbs(baselinePath) {
+		baselinePath = filepath.Join(abs, baselinePath)
+	}
+	baselineWritten := false
+	if opts.WriteBaseline {
+		if err := writeBaselineFile(baselinePath, s.baselineEntries(findings)); err != nil {
+			return nil, fmt.Errorf("write baseline: %w", err)
+		}
+		baselineWritten = true
+	}
+	baselined := []finding.Finding{}
+	baselineApplied := false
+	if !opts.NoBaseline {
+		entries, err := loadBaselineFile(baselinePath)
+		switch {
+		case err == nil:
+			findings, baselined = s.applyBaseline(findings, entries, profile)
+			baselineApplied = true
+		case os.IsNotExist(err) && opts.BaselinePath == "":
+			// No baseline file: normal run.
+		default:
+			s.add("PQH-CONFIG-001", "architecture-quality", finding.SeverityMedium,
+				"Baseline file is unreadable, not applied",
+				baselinePath+": "+err.Error(),
+				"Fix or delete .pqh/baseline.json (regenerate with pqh check --write-baseline). An unreadable baseline never silently unblocks findings.",
+				"docs/ARCHITECTURE.md (anti-weakening: baseline is a ratchet)")
+			findings = append(findings, s.findings[len(s.findings)-1])
+			sortFindings(findings)
+		}
+	}
+
 	counts := map[finding.Severity]int{}
 	for _, f := range findings {
 		counts[f.Severity]++
 	}
 	verdict := finding.VerdictForReport(findings, s.unknowns, len(excepted), profile)
+	// Baselined critical/high debt prevents a clean PASS.
+	if verdict == finding.VerdictPass {
+		for _, f := range baselined {
+			if f.Severity.Rank() >= finding.SeverityHigh.Rank() {
+				verdict = finding.VerdictPassWithFixes
+				break
+			}
+		}
+	}
 	emitted, omitted := capFindings(findings, 50)
 	if s.unknowns == nil {
 		s.unknowns = []finding.Unknown{}
@@ -307,7 +374,7 @@ func Run(root string, profile finding.Profile) (*finding.Report, error) {
 		ProfileSource:   profileSource,
 		Target:          root,
 		Verdict:         verdict,
-		Score:           finding.ScoreForReport(findings, s.unknowns, len(excepted), verdict),
+		Score:           baselineCappedScore(findings, s.unknowns, len(excepted), len(baselined), verdict),
 		ScannedFiles:    s.scanned,
 		FilesSeen:       s.filesSeen,
 		SkippedDirs:     s.skippedDirs,
@@ -318,7 +385,21 @@ func Run(root string, profile finding.Profile) (*finding.Report, error) {
 		SuppressedCount: len(excepted),
 		Unknowns:        s.unknowns,
 		FindingsOmitted: omitted,
+		Baselined:       baselined,
+		BaselinedCount:  len(baselined),
+		BaselineApplied: baselineApplied,
+		BaselineWritten: baselineWritten,
 	}, nil
+}
+
+// baselineCappedScore: like suppressions, an active baseline caps
+// the score at 94 — ratcheted debt is visible in the number.
+func baselineCappedScore(findings []finding.Finding, unknowns []finding.Unknown, suppressed, baselined int, verdict finding.Verdict) int {
+	score := finding.ScoreForReport(findings, unknowns, suppressed, verdict)
+	if baselined > 0 && score > 94 {
+		score = 94
+	}
+	return score
 }
 
 func profileRank(p finding.Profile) int {

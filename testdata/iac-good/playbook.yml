@@ -1,0 +1,11 @@
+- hosts: all
+  tasks:
+    - name: set app password
+      user:
+        name: app
+        password: "{{ vault_pw }}"
+      no_log: true
+    - name: app directory
+      file:
+        path: /srv/app
+        mode: "0755"

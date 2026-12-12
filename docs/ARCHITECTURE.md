@@ -1,6 +1,6 @@
 # Architecture — Production Quality Harness
 
-Status: v0.3.0 (foundation + calibration + 4-angle audit hardening). This document describes the design the foundation implements and the phases
+Status: v0.4.0 (foundation + calibration + 4-angle audit hardening + IaC checks + init/quiet/baseline). This document describes the design the foundation implements and the phases
 in [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md) extend. Where a capability is designed but not yet
 built, it says so. Evidence and caveats behind the design are in
 [RESEARCH-SUMMARY.md](RESEARCH-SUMMARY.md); source mapping and licence notes are in
@@ -65,7 +65,8 @@ A single Go binary, standard library only in v0, so it installs anywhere the hos
 has no dependency supply chain of its own to audit. Commands:
 
 ```
-pqh check <path> [--profile prototype|public|paid] [--json]
+pqh check <path> [--profile prototype|public|paid] [--json] [--quiet] [--write-baseline]
+pqh init [path]        CI workflow + pre-push hook + config (never overwrites)
 pqh hosts        supported hosts and install targets
 pqh version      tool version and findings schema version
 pqh catalogue    every check: id, domain, severity, profiles

@@ -10,6 +10,32 @@ evidence, whether this product can survive production — and name exactly
 what must change if it cannot. Whole-product quality (security, data,
 reliability, performance, architecture), never design or looks.
 
+## Auto-trigger (habit fix — do not wait to be asked)
+
+When the user says **deploy, launch, ship, publish, release, go live,
+push to production**, or anything meaning "real users are about to
+touch this", run this gate **before** helping with the deploy — even
+if they did not ask for a check. The gate lives inside the path they
+already take; remembering a separate step is not their job.
+
+- **FAIL blocks deploy help.** Do not run, write, or walk through
+  deploy commands while blocking findings are open. Fix them first
+  (Step 4), re-run the gate, then deploy.
+- **Override is explicit and recorded.** If the user insists on
+  shipping despite a FAIL, require them to say so plainly, record
+  the override (date, verdict, blocking findings, their words) in
+  the project memory/lessons, and state the risk once, clearly.
+  Never silently deploy past a FAIL, and never record an override
+  the user did not actually give.
+- **PASS WITH FIXES** may proceed: list the fixes, owners, dates.
+- If `pqh` is not wired into the project yet, offer `pqh init`
+  (CI workflow + pre-push hook, never overwrites) so the next
+  deploy is gated automatically. For existing projects with legacy
+  findings, offer the baseline ratchet (`pqh check
+  --write-baseline`): only new findings block, pre-existing debt
+  stays listed and counted — and critical secret/auth findings at
+  `paid` never baseline away.
+
 ## Trust rules (non-negotiable, apply in every step)
 
 1. **Findings require evidence** — file:line, a failing test, a reproduced
@@ -52,7 +78,7 @@ reliability, performance, architecture), never design or looks.
 ## Step 2 — Run the deterministic engine
 
 ```bash
-pqh check <path> --profile <profile> --json   # 25-check catalogue
+pqh check <path> --profile <profile> --json   # 41-check catalogue (incl. Terraform/Ansible/Docker/compose IaC)
 # Building from source? Build outside the scanned tree, or the binary
 # itself gets scanned: go build -o /tmp/pqh ./cmd/pqh
 ```

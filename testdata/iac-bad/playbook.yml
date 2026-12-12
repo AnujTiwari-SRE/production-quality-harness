@@ -1,0 +1,14 @@
+- hosts: all
+  vars:
+    db_password: abc123
+  tasks:
+    - name: install agent
+      shell: curl https://example.com/install.sh | sh
+    - name: set app password
+      user:
+        name: app
+        password: "{{ vault_pw }}"
+    - name: loosen perms
+      file:
+        path: /srv/app
+        mode: "0777"

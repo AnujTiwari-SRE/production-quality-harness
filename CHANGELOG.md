@@ -6,6 +6,41 @@ begin.
 
 ## [Unreleased]
 
+## [0.4.0] — IaC gate, habit + convenience fixes
+
+Founder-panel driven: ships-fast users forget the gate, scanner
+owners see one more tool to interpret. Catalogue grows 25 → 41
+checks (logic version 4, catalogue hash `dcbeb2a9a4ddfb5a`);
+findings schema stays 1.0 (baseline fields are additive).
+
+- **IaC checks (`PQH-IAC-001`…`016`)**: Terraform (public S3/SG/RDS
+  exposure, wildcard IAM, committed state, hardcoded credentials,
+  unencrypted storage, version pinning), Ansible (curl|sh, 0777,
+  host-key checking off, missing `no_log`, `ignore_errors` on
+  security tasks, plain-text passwords), Docker (unverified
+  downloads, secrets in ENV/ARG, `COPY .` without `.dockerignore`,
+  unpinned apt as info), docker-compose (privileged, docker.sock,
+  host-root mount, host networking, public admin/database ports,
+  dangerous capabilities, `:latest`, no restart policy). CIS
+  Benchmarks / vendor docs paraphrased with citation. Seeded-fault
+  test per blocking check; `testdata/iac-bad` FAILs with the IaC
+  IDs, `testdata/iac-good` PASSes clean at paid.
+- **Habit fix**: production-gate skill (mirrored in
+  AGENTS/CLAUDE/GEMINI.md) auto-triggers on deploy/launch/ship/
+  publish/release/go-live — gate before deploy help, FAIL blocks,
+  override explicit and recorded. New `pqh init`: SHA-pinned CI
+  workflow + pre-push hook + `.pqh/config.json`, never overwrites,
+  idempotent; CI/hook fail only on FAIL.
+- **Convenience fix**: `pqh check --quiet` (blocking findings +
+  hidden-count summary; JSON/verdict unchanged) and baseline
+  ratchet (`--write-baseline`, auto-detected `.pqh/baseline.json`,
+  `--baseline[=path]`, `--no-baseline`): only new findings block;
+  baselined findings listed/counted, score capped at 94,
+  baselined critical/high prevents clean PASS, critical
+  secret/auth checks never baseline away at paid, invalid
+  baseline fails closed. Baseline stores line-content hashes,
+  never secret values.
+
 ## [0.3.0] — 4-angle audit hardening
 
 Every confirmed finding from a security / reliability-ops /
