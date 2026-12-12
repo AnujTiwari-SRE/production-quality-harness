@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"production-quality-harness/internal/finding"
+	"github.com/AnujTiwari-SRE/production-quality-harness/internal/finding"
 )
 
 // ToolVersion is reported in every report.

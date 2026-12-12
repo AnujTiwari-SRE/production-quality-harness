@@ -15,8 +15,8 @@ import (
 	"sort"
 	"strings"
 
-	"production-quality-harness/internal/check"
-	"production-quality-harness/internal/finding"
+	"github.com/AnujTiwari-SRE/production-quality-harness/internal/check"
+	"github.com/AnujTiwari-SRE/production-quality-harness/internal/finding"
 )
 
 func main() {

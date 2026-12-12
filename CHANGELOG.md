@@ -6,14 +6,33 @@ begin.
 
 ## [Unreleased]
 
+- **Licence: Apache-2.0** (`LICENSE`, Copyright 2026 Anuj Kumar Tiwari
+  (Ciago Technologies)); repositories are public on GitHub, GitLab, and
+  Bitbucket. Contributions are inbound = outbound under the same
+  licence.
 - Root README rewritten in detail for public repositories: how
   production quality is measured and against which published references
   (domain-by-domain mapping to Google SRE/SWE, Microsoft SDL/SFI, Meta,
   Amazon ORR, Netflix Kayenta practices, with licence notes), conveyor
   model, trust rules, host self-improvement/self-healing, five-angle
-  verification, install/usage with real engine output, check catalogue,
-  evidence, honest status, and roadmap. Licence remains undecided; no
-  LICENSE file yet.
+  verification, download routes (`go install`, clone/build, release
+  binaries on version tags, skills-only, browser pack), every `pqh`
+  command with flags and exit codes, CI usage snippet, check catalogue,
+  evidence, honest status, and roadmap.
+- Go module renamed to
+  `github.com/AnujTiwari-SRE/production-quality-harness` so
+  `go install github.com/AnujTiwari-SRE/production-quality-harness/cmd/pqh@latest`
+  works.
+- Contribution infrastructure: `CONTRIBUTING.md` (check rules,
+  seeded-fault requirement, anti-weakening rules), `CODE_OF_CONDUCT.md`,
+  `SECURITY.md` (supported versions, private reporting), `SUPPORT.md`,
+  GitHub issue templates (bug / false-positive / feature, blank issues
+  off), PR template, `CODEOWNERS`, Dependabot (Actions + Go modules),
+  GitLab issue/MR templates.
+- GitHub workflows: CI job given the stable required-check name
+  `test`; new tag-triggered release workflow (Linux/macOS/Windows ×
+  amd64/arm64 binaries + SHA-256 checksums, self-gate before release);
+  CodeQL analysis for Go.
 
 ## [0.1.0] — foundation
 
@@ -43,4 +62,5 @@ What does **not** exist yet, honestly:
 - No automated learning loop — v0 ships the model and templates; the
   agent runs the loop by following the `host-adaptation` skill.
 - No deep per-stack checks yet (backend/database depth is a later phase).
-- No licence file yet — that decision is open.
+- No licence file in 0.1.0 itself — Apache-2.0 was added afterwards
+  (see Unreleased).

@@ -1,5 +1,8 @@
 # Production Quality Harness
 
+[![CI](https://github.com/AnujTiwari-SRE/production-quality-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/AnujTiwari-SRE/production-quality-harness/actions/workflows/ci.yml)
+[![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
+
 **A production-gate harness that installs into any CLI agent, desktop AI
 app, or browser chat, checks the whole product — code, backend, database,
 security, DevOps, SRE — against how Google, Meta, Microsoft, Amazon, and
@@ -23,10 +26,10 @@ MCP server (desktop tier), deep per-stack probes, and the automated
 learning loop are not built yet — they are labelled as such everywhere,
 including in this README. See [Honest status](#honest-status-and-limitations).
 
-**Licence: not decided yet.** There is no LICENSE file in this repository,
-so no licence is granted. Until the owner chooses one, treat the code as
-all-rights-reserved. This is stated plainly so nobody builds on an
-assumption.
+**Licence: Apache-2.0.** See [LICENSE](LICENSE) — Copyright 2026 Anuj
+Kumar Tiwari (Ciago Technologies). Contributions are accepted under the
+same licence (inbound = outbound); see
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
@@ -39,6 +42,8 @@ assumption.
 - [Self-improving and self-healing around the host](#self-improving-and-self-healing-around-the-host)
 - [Five-angle final verification](#five-angle-final-verification)
 - [Install and use](#install-and-use)
+  - [Download](#download)
+  - [Commands](#commands)
 - [Profiles, verdicts, exit codes, suppressions](#profiles-verdicts-exit-codes-suppressions)
 - [Check catalogue](#check-catalogue-v0)
 - [Evidence](#evidence)
@@ -312,20 +317,68 @@ label the result advisory, because same-context review is weaker evidence.
 | Desktop apps | Claude Desktop, Cursor, VS Code (via MCP) | Full once the MCP server ships (later phase); v0 ships example configs only — do not present them as a working desktop gate |
 | Browser chats | Muse, ChatGPT, Gemini, Claude web | Advisory: instruction pack, sequential angles, honest limits, never a PASS |
 
-### Get the code and build the checker
+### Download
 
 The engine is a single Go binary, standard library only, so it has no
-dependency supply chain of its own to audit.
+dependency supply chain of its own to audit. Pick whichever route fits:
+
+**1. `go install` (needs Go 1.26):**
+
+```bash
+go install github.com/AnujTiwari-SRE/production-quality-harness/cmd/pqh@latest
+pqh version
+# pqh 0.1.0 (findings schema 1.0)
+```
+
+**2. Clone and build from source** — the same tree lives on all three
+platforms, so the code is never hostage to one host:
 
 ```bash
 git clone https://github.com/AnujTiwari-SRE/production-quality-harness.git
-# mirrors: https://gitlab.com/ciago-technologies-group/production-quality-harness
-#          https://bitbucket.org/anujtiwari-sre/production-quality-harness
+# or: git clone https://gitlab.com/ciago-technologies-group/production-quality-harness.git
+# or: git clone https://bitbucket.org/anujtiwari-sre/production-quality-harness.git
 cd production-quality-harness
 go build -o pqh ./cmd/pqh
 ./pqh version
-# pqh 0.1.0 (findings schema 1.0)
 ```
+
+**3. Release binaries:** pushing a version tag (`v*`) triggers the
+GitHub release workflow, which builds `pqh` for Linux, macOS, and
+Windows (amd64 + arm64), publishes SHA-256 checksums, and attaches
+them to a GitHub release. Until the first tag is pushed, no release
+binaries exist — use `go install` or build from source. When they do
+exist, verify the checksum before running one; a gate you cannot verify
+is not a gate.
+
+**4. Skills only (no binary):** clone any mirror and run the installer
+into your project — see [Install the skills into your
+agent](#install-the-skills-into-your-agent) below. The skills tell the
+agent how to run the gate; the deterministic verdict still needs the
+`pqh` binary on a real host.
+
+**5. Browser chats:** no download — paste the single-file advisory pack
+in `adapters/browser/` into Muse, ChatGPT, Gemini, or Claude web.
+Advisory only, never a PASS.
+
+### Commands
+
+Every command the binary has. There are no hidden subcommands; `pqh
+help` prints the same list.
+
+| Command | What it does |
+|---|---|
+| `pqh check <path> [--profile prototype\|public\|paid] [--json]` | Run the deterministic gate on a tree (path defaults to `.`, profile defaults to `public` or `.pqh/config.json`). `--profile=<name>` also works. |
+| `pqh catalogue` | List every check with domain and severity, plus the gate version and catalogue hash stamped on verdicts. |
+| `pqh hosts` | Supported hosts (CLI agents, desktop, browser) and where skills install for each. |
+| `pqh version` (also `--version`, `-v`) | Print tool and findings-schema versions. |
+| `pqh help` (also `--help`, `-h`) | Print usage. |
+
+Exit codes are the contract, for humans and CI alike: **0** PASS,
+**1** PASS WITH FIXES, **2** FAIL (also usage/runtime errors, which
+print to stderr with no report on stdout, so the two are
+distinguishable). Profiles, verdicts, and suppressions are detailed
+under [Profiles, verdicts, exit codes,
+suppressions](#profiles-verdicts-exit-codes-suppressions).
 
 ### Run the gate
 
@@ -341,7 +394,7 @@ Real output on this repository itself, at the strictest profile:
 
 ```text
 $ ./pqh check . --profile paid
-Production gate: PASS  (profile: paid, score: 100/100, 39 files scanned)
+Production gate: PASS  (profile: paid, score: 100/100, 57 files scanned)
 Gate version 0.1.0, catalogue daabfacfb4fbbd08, suppressions: 0, unknowns: 0
 No findings. Deterministic checks passed; run the five-angle verification before shipping.
 ```
@@ -427,8 +480,38 @@ laptop or one agent session:
 ./pqh check . --profile public   # exit 0 PASS, 1 PASS WITH FIXES, 2 FAIL
 ```
 
-This repository's own CI (GitHub Actions, GitLab CI, Bitbucket Pipelines)
-runs gofmt, vet, build, and tests on Go 1.26.
+GitHub Actions example — gate your own repository on every push and
+pull request (FAIL blocks; PASS WITH FIXES is visible but non-blocking
+because the step only fails on exit 2 — tighten to `test $? -eq 0` if
+you want warnings to block too):
+
+```yaml
+name: Production gate
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - name: Install pqh
+        run: go install github.com/AnujTiwari-SRE/production-quality-harness/cmd/pqh@latest
+      - name: Run the production gate
+        run: |
+          pqh check . --profile public
+          code=$?
+          if [ "$code" -eq 2 ]; then exit 1; fi
+```
+
+The same exit-code contract works unchanged in GitLab CI and Bitbucket
+Pipelines. This repository's own CI (GitHub Actions, GitLab CI,
+Bitbucket Pipelines) runs gofmt, vet, build, and tests on Go 1.26;
+GitHub additionally runs CodeQL analysis and Dependabot updates for
+Actions and Go modules.
 
 ---
 
@@ -555,7 +638,7 @@ What backs the claims above, and what does not:
   (it does, 100/100 at paid). These are release blockers for this repo
   itself.
 - **Self-gate.** This repository passes its own gate at the strictest
-  profile: PASS, 100/100, 39 files scanned, 0 suppressions, 0 unknowns
+  profile: PASS, 100/100, 57 files scanned, 0 suppressions, 0 unknowns
   (output above, reproducible with `./pqh check . --profile paid`).
 - **A real false positive, found and fixed.** During the self-gate, the
   public-env secret check fired on the engine's own detection strings in
@@ -605,7 +688,6 @@ research summary docs.
   review/security process is not primary-verified; Google test-mix ratios
   conflict across summaries; the SRE book's 2016-era numbers may be stale
   relative to its newer edition.
-- No licence yet (see [Licence](#licence)).
 
 ---
 
@@ -626,6 +708,15 @@ memory/             host-profile and lessons templates
 docs/               ARCHITECTURE, WORKFLOW, IMPLEMENTATION-PLAN,
                     REFERENCES, RESEARCH-SUMMARY
 testdata/           badapp (must FAIL) and goodapp (must PASS) fixtures
+.github/            CI, release, and CodeQL workflows; issue/PR
+                    templates; CODEOWNERS; Dependabot
+.gitlab/            issue and merge-request templates
+CONTRIBUTING.md     how to contribute (check rules, anti-weakening)
+CODE_OF_CONDUCT.md  behaviour expectations and enforcement
+SECURITY.md         supported versions, private reporting routes
+SUPPORT.md          where to ask; false positives are first-class
+CHANGELOG.md        Keep-a-Changelog history
+LICENSE             Apache-2.0
 ```
 
 Start here depending on what you want:
@@ -669,14 +760,36 @@ vibe-coded production incidents, anonymised), host install reports
 (agent name/version, where skills landed, what broke), and
 `install.ps1` results from a real Windows machine.
 
-One constraint, stated plainly: the licence is undecided, so please open
-an issue to discuss before investing in a large code contribution, until
-the owner settles licence terms.
+Start here:
+
+- **[CONTRIBUTING.md](CONTRIBUTING.md)** — dev setup, the four
+  pre-done commands, check-contribution rules (seeded-fault test
+  required, evidence + reproduction + fix recipe), and the
+  anti-weakening rules.
+- **[SUPPORT.md](SUPPORT.md)** — where to ask; false-positive reports
+  are first-class feedback.
+- **[SECURITY.md](SECURITY.md)** — private reporting for gate
+  bypasses, secret leakage, and suppression abuse. Never a public
+  issue.
+- **[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)** — behaviour
+  expectations and enforcement.
+- **[CHANGELOG.md](CHANGELOG.md)** — what changed, per release.
+
+Issue templates exist for bugs, false positives, and feature requests
+on GitHub (`.github/ISSUE_TEMPLATE/`) and GitLab
+(`.gitlab/issue_templates/`); blank GitHub issues are disabled so
+reports carry the evidence the gate itself demands.
 
 ## Licence
 
-**No licence has been chosen yet, and no LICENSE file exists in this
-repository. No licence is granted; all rights are reserved until the
-owner decides.** Reference material cited in the docs remains under its
-own terms (see [docs/REFERENCES.md](docs/REFERENCES.md)); nothing in this
-repository copies book, checklist, or blog text from those sources.
+Licensed under the **Apache License, Version 2.0** — see
+[LICENSE](LICENSE). Copyright 2026 Anuj Kumar Tiwari (Ciago
+Technologies). Contributions are accepted under the same licence
+(inbound = outbound, per section 5 of the licence).
+
+Reference material cited in the docs remains under its own terms (see
+[docs/REFERENCES.md](docs/REFERENCES.md)); nothing in this repository
+copies book, checklist, or blog text from those sources, and no
+affiliation or endorsement by Google, Meta, Microsoft, Amazon, Netflix,
+or Apple is claimed — the harness measures against their *published
+practices*, scaled down, not their private code or scale.

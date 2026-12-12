@@ -1,0 +1,55 @@
+name: False positive (not-useful finding)
+description: A check fired wrongly — this feeds not-useful tracking directly
+title: "[false-positive] "
+labels: ["false-positive"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is the most valuable feedback this project gets. Checks at
+        ≥10% not-useful go on probation; above 25% they are disabled or
+        reworked. Never paste a real secret value — the evidence line
+        from the tool is already redacted.
+  - type: input
+    id: check-id
+    attributes:
+      label: Check id
+      placeholder: "PQH-SEC-001"
+    validations:
+      required: true
+  - type: dropdown
+    id: profile
+    attributes:
+      label: Profile
+      options:
+        - prototype
+        - public
+        - paid
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: pqh version and catalogue hash
+      placeholder: "pqh 0.1.0, catalogue daabfacfb4fbbd08"
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence the tool produced
+      description: The finding block (severity, evidence, fix, source), redacted
+    validations:
+      required: true
+  - type: textarea
+    id: why-wrong
+    attributes:
+      label: Why it is wrong in your case
+      description: What the code actually does, and why this is not the production risk the check targets
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Project context
+      description: Stack, app vs library, monorepo layout — anything that helps tune the check without weakening it for real cases

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"production-quality-harness/internal/finding"
+	"github.com/AnujTiwari-SRE/production-quality-harness/internal/finding"
 )
 
 // Seeded-fault tests: every blocking check must prove it fires on a

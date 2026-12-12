@@ -5,11 +5,11 @@ Phased plan from the v0 foundation to the learning system. Each phase states sco
 and its caveats are in [RESEARCH-SUMMARY.md](RESEARCH-SUMMARY.md); citations resolve in
 [REFERENCES.md](REFERENCES.md).
 
-Two decisions gate public release and belong to the project owner, not to any agent: **the licence** (no
-LICENSE file exists yet; until one lands the code is all-rights-reserved) and **public vs private
-repositories** on GitHub/GitLab/Bitbucket. Nothing in this plan pre-empts either decision, and no phase
-may copy source text or checklists from the reference books — several are non-commercial/no-derivatives
-or all-rights-reserved, so the standard is distilled in original wording with citations (REFERENCES.md).
+Two owner decisions gated public release and are now settled: **the licence** is Apache-2.0
+([LICENSE](../LICENSE), Copyright 2026 Anuj Kumar Tiwari (Ciago Technologies)) and the repositories
+are **public** on GitHub/GitLab/Bitbucket. No phase may copy source text or checklists from the
+reference books — several are non-commercial/no-derivatives or all-rights-reserved, so the standard
+is distilled in original wording with citations (REFERENCES.md).
 
 ## Principles that bind every phase
 
@@ -178,14 +178,16 @@ product that skips its own gate has no standing to judge anyone else.
 - Rollback for a bad release is the previous tagged binary plus the
   previous catalogue; verdicts stamped with the bad catalogue hash
   are identifiable and re-runnable.
-- Licence and repository-visibility decisions stay with the owner at
-  every phase; a phase that needs either decision stops and asks,
-  rather than assuming an answer to keep moving.
+- Licence (Apache-2.0) and repository visibility (public) are settled
+  owner decisions; any future change to either stays with the owner,
+  and a phase that needs such a decision stops and asks rather than
+  assuming an answer to keep moving.
 
 ## Sequencing and open questions
 
 v1 before v2 because authorization failures are the observed harm, not a theoretical one. v3 before v4
 because a real desktop gate beats a polished advisory pack. v5 last because learning on top of a shallow
-catalogue would automate noise. Open, owner-decided: licence; public vs private repos; whether signing
-certificates are bought for desktop distribution; which stacks beyond JS/TS get depth first in v2. Open,
+catalogue would automate noise. Settled by the owner: Apache-2.0 licence, public repos. Open,
+owner-decided: whether signing certificates are bought for desktop distribution; which stacks beyond
+JS/TS get depth first in v2. Open,
 evidence-decided: which checks earn blocking status, from measured precision — never from enthusiasm.

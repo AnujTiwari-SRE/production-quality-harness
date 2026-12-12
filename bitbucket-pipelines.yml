@@ -3,7 +3,7 @@ image: golang:1.26
 pipelines:
   default:
     - step:
-        name: Go checks
+        name: test
         script:
           - |
             unformatted="$(gofmt -l .)"

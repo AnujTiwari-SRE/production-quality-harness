@@ -14,8 +14,9 @@ sell something, so their numbers are treated as directional, never as a user's p
   all-rights-reserved.
 - Open-source tools are reusable only under their own licences, verified per repository before any code
   or text is taken.
-- This project's own licence is undecided; no LICENSE file exists yet, so the harness itself is
-  all-rights-reserved until the owner chooses one.
+- This project's own licence is Apache-2.0 ([LICENSE](../LICENSE), Copyright 2026 Anuj Kumar
+  Tiwari (Ciago Technologies)). That licence covers this project's original code and docs only;
+  it grants no rights in the reference material cited here, which remains under its own terms.
 
 ## Primary sources
 

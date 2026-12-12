@@ -9,6 +9,8 @@ permissions:
 
 jobs:
   go:
+    # Stable display name: branch protection requires the "test" check.
+    name: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

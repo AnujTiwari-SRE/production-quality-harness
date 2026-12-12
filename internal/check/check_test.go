@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"production-quality-harness/internal/finding"
+	"github.com/AnujTiwari-SRE/production-quality-harness/internal/finding"
 )
 
 func TestBadAppFailsEveryProfile(t *testing.T) {

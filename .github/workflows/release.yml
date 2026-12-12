@@ -1,0 +1,57 @@
+name: Release
+
+# Pushing a version tag (v*) builds pqh binaries and publishes them as
+# a GitHub release with SHA-256 checksums. Until the first tag is
+# pushed, no release binaries exist — build from source or use
+# `go install github.com/AnujTiwari-SRE/production-quality-harness/cmd/pqh@latest`.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - name: Verify before release (gofmt, vet, test, self-gate)
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+          go vet ./...
+          go test ./...
+          go build -o pqh ./cmd/pqh
+          ./pqh check . --profile paid
+      - name: Build binaries
+        run: |
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            ext=""
+            if [ "$os" = "windows" ]; then ext=".exe"; fi
+            echo "building pqh-${GITHUB_REF_NAME}-${os}-${arch}${ext}"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
+              go build -trimpath -ldflags "-s -w" \
+              -o "dist/pqh-${GITHUB_REF_NAME}-${os}-${arch}${ext}" ./cmd/pqh
+          done
+          cd dist && sha256sum pqh-* > checksums.txt && cat checksums.txt
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "production-quality-harness $GITHUB_REF_NAME" \
+            --generate-notes

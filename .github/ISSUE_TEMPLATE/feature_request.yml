@@ -1,0 +1,42 @@
+name: Feature request
+description: A missing check, host, or capability
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        New checks need a production risk, evidence, and a seeded-fault
+        test — see CONTRIBUTING.md. Tell us the failure class first;
+        the check design follows from it.
+  - type: textarea
+    id: risk
+    attributes:
+      label: Production risk or problem
+      description: What goes wrong in production today that the gate misses? Real (anonymised) incidents are gold.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed check or capability
+      description: How would it be detected deterministically? What evidence would a finding carry?
+    validations:
+      required: true
+  - type: dropdown
+    id: domain
+    attributes:
+      label: Domain
+      options:
+        - Security & privacy
+        - Reliability & ops
+        - Correctness & data integrity
+        - Performance, scale & cost
+        - Architecture & code quality
+        - Host / installer / browser / desktop
+        - Other
+  - type: textarea
+    id: reference
+    attributes:
+      label: Reference practice
+      description: Published standard this measures against (Google SRE, Microsoft SDL, Amazon ORR, …), with a link if you have one

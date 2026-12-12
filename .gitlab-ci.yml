@@ -3,7 +3,7 @@ image: golang:1.26
 stages:
   - test
 
-go:
+test:
   stage: test
   script:
     - |

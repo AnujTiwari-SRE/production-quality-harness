@@ -1,0 +1,60 @@
+name: Bug report
+description: Something in pqh, the skills, or the installers behaves wrongly
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Security issues do not belong here — see
+        SECURITY.md for private reporting. Never paste a real secret
+        value; name the pattern and location, redacted.
+  - type: input
+    id: version
+    attributes:
+      label: pqh version and catalogue hash
+      description: Output of `./pqh version` and the catalogue hash from `./pqh catalogue`
+      placeholder: "pqh 0.1.0 (findings schema 1.0), catalogue daabfacfb4fbbd08"
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: Host
+      options:
+        - CLI agent (Claude Code / Codex / Gemini CLI / Cursor / Copilot / Hermes / other)
+        - Desktop app (MCP examples)
+        - Browser chat (advisory pack)
+        - pqh CLI only
+        - Installer (install.sh / install.ps1)
+    validations:
+      required: true
+  - type: dropdown
+    id: profile
+    attributes:
+      label: Profile
+      options:
+        - prototype
+        - public
+        - paid
+        - not applicable
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Smallest tree or steps that show the problem, and the exact command run
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: Paste the report output (redacted) and exit code
+    validations:
+      required: true
