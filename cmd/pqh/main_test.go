@@ -34,3 +34,25 @@ func TestQuietHidesNonBlocking(t *testing.T) {
 		t.Errorf("exit code changed under quiet: %d", report.Verdict.ExitCode())
 	}
 }
+
+func TestFeedbackCLIValidation(t *testing.T) {
+	dir := t.TempDir()
+	if code := run([]string{"feedback", "--check", "PQH-SEC-001", "--useful", "--not-useful", "--path", dir}); code != 2 {
+		t.Errorf("both flags: exit %d want 2", code)
+	}
+	if code := run([]string{"feedback", "--check", "PQH-SEC-001", "--path", dir}); code != 2 {
+		t.Errorf("neither flag: exit %d want 2", code)
+	}
+	if code := run([]string{"feedback", "--useful", "--path", dir}); code != 2 {
+		t.Errorf("no check: exit %d want 2", code)
+	}
+	if code := run([]string{"feedback", "--check", "PQH-SEC-001", "--not-useful", "--reason", "noise", "--path", dir}); code != 0 {
+		t.Errorf("valid feedback: exit %d want 0", code)
+	}
+	if code := run([]string{"stats", "--path", dir}); code != 0 {
+		t.Errorf("stats: exit %d want 0", code)
+	}
+	if code := run([]string{"stats", "--path", t.TempDir(), "--json"}); code != 0 {
+		t.Errorf("stats missing file: exit %d want 0", code)
+	}
+}

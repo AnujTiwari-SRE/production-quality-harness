@@ -54,6 +54,21 @@ Phase 2 of the v0.5.0 upgrade (version stays 0.4.0 until Phase 5):
   Verified by unit tests + smoke test; a recorded session in each
   desktop host is still pending and labelled as such.
 
+Phase 3 of the v0.5.0 upgrade (version stays 0.4.0 until Phase 5):
+
+- **`pqh feedback` + `pqh stats`**: deterministic precision loop.
+  Feedback appends JSONL to `.pqh/feedback.jsonl` (validated check
+  ID, exactly one of `--useful`/`--not-useful`, reason ≤500 chars,
+  secret-like reasons rejected with nothing written, append-only).
+  Stats reports per-check not-useful rates (human + `--json`;
+  missing file = zero report, malformed lines counted skipped) and
+  flags probation (≥10%) / human review (>25%) only at ≥10 samples
+  (Tricorder thresholds). Stats never auto-demote: demotion still
+  needs measured false positives, human approval, and an expiry.
+- `host-adaptation` skill now uses `pqh feedback`/`pqh stats` for
+  the probation/review workflow; production-gate skill records
+  user marks the same way. Anti-weakening rules unchanged.
+
 ## [0.4.0] — IaC gate, habit + convenience fixes
 
 Founder-panel driven: ships-fast users forget the gate, scanner

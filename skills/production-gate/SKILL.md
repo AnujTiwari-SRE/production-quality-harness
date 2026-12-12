@@ -154,3 +154,9 @@ Close the loop with `host-adaptation`: log failures (yours, the tools',
 the project's) with attribution, record any adaptation you made and
 whether it was verified, and note findings the user marked not-useful.
 Gate rules never relax silently — see that skill's anti-weakening rules.
+
+When the user marks a finding useful or not-useful, record it with
+`pqh feedback --check <ID> --useful|--not-useful [--reason "..."]`
+(append-only `.pqh/feedback.jsonl`; secret-like reasons rejected)
+and review rates with `pqh stats`. Feedback tunes noise only — it
+never demotes a check by itself (see host-adaptation skill).

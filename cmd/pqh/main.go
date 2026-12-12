@@ -37,6 +37,10 @@ func run(args []string) int {
 		return runProbe(args[1:])
 	case "init":
 		return runInit(args[1:])
+	case "feedback":
+		return runFeedback(args[1:])
+	case "stats":
+		return runStats(args[1:])
 	case "mcp":
 		if len(args) > 1 {
 			fmt.Fprintln(os.Stderr, "pqh: mcp takes no arguments (stdio JSON-RPC server)")
@@ -81,6 +85,8 @@ Usage:
   pqh probe --url <staging-url> [--supabase-url <url> --anon-key <key>]
             [--profile prototype|public|paid] [--json]
   pqh init [path]
+  pqh feedback --check <ID> --useful|--not-useful [--reason "..."] [--path <dir>]
+  pqh stats [--path <dir>] [--json]
   pqh mcp            MCP server over stdio (tools: pqh_check, pqh_init, pqh_catalogue)
   pqh catalogue
   pqh hosts
@@ -421,4 +427,107 @@ func printCatalogue() {
 	}
 	fmt.Println("\nBlocking: prototype=critical, public=critical+high, paid=critical+high+medium.")
 	fmt.Println("UNKNOWN (check could not run) blocks at paid and downgrades PASS elsewhere.")
+}
+
+func runFeedback(args []string) int {
+	var checkID, reason, path string
+	useful, notUseful := false, false
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--useful":
+			useful = true
+		case args[i] == "--not-useful":
+			notUseful = true
+		case args[i] == "--check" || args[i] == "--reason" || args[i] == "--path":
+			if i+1 >= len(args) {
+				fmt.Fprintf(os.Stderr, "pqh: %s requires a value\n", args[i])
+				return 2
+			}
+			i++
+			switch args[i-1] {
+			case "--check":
+				checkID = args[i]
+			case "--reason":
+				reason = args[i]
+			case "--path":
+				path = args[i]
+			}
+		case strings.HasPrefix(args[i], "--check="):
+			checkID = strings.TrimPrefix(args[i], "--check=")
+		case strings.HasPrefix(args[i], "--reason="):
+			reason = strings.TrimPrefix(args[i], "--reason=")
+		case strings.HasPrefix(args[i], "--path="):
+			path = strings.TrimPrefix(args[i], "--path=")
+		default:
+			fmt.Fprintf(os.Stderr, "pqh: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if checkID == "" {
+		fmt.Fprintln(os.Stderr, "pqh: feedback requires --check <ID>")
+		return 2
+	}
+	if useful == notUseful {
+		fmt.Fprintln(os.Stderr, "pqh: feedback requires exactly one of --useful or --not-useful")
+		return 2
+	}
+	entry, err := check.RecordFeedback(path, checkID, useful, reason)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "pqh:", err)
+		return 2
+	}
+	verdict := "not-useful"
+	if entry.Useful {
+		verdict = "useful"
+	}
+	fmt.Printf("Recorded %s feedback for %s in .pqh/feedback.jsonl\n", verdict, entry.Check)
+	return 0
+}
+
+func runStats(args []string) int {
+	var path string
+	asJSON := false
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--json":
+			asJSON = true
+		case args[i] == "--path":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "pqh: --path requires a value")
+				return 2
+			}
+			i++
+			path = args[i]
+		case strings.HasPrefix(args[i], "--path="):
+			path = strings.TrimPrefix(args[i], "--path=")
+		default:
+			fmt.Fprintf(os.Stderr, "pqh: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	stats, err := check.LoadFeedbackStats(path)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "pqh:", err)
+		return 2
+	}
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(stats); err != nil {
+			fmt.Fprintln(os.Stderr, "pqh:", err)
+			return 2
+		}
+		return 0
+	}
+	fmt.Printf("Feedback stats (gate %s, catalogue %s): %d entries, %d skipped lines\n",
+		stats.GateVersion, stats.CatalogueHash, stats.TotalEntries, stats.SkippedLines)
+	if stats.TotalEntries == 0 {
+		fmt.Println("No feedback yet. Mark findings with: pqh feedback --check <ID> --useful|--not-useful")
+	}
+	for _, cs := range stats.Checks {
+		fmt.Printf("  %-16s total=%d useful=%d not-useful=%d rate=%.0f%% %s\n",
+			cs.Check, cs.Total, cs.Useful, cs.NotUseful, cs.NotUsefulRate*100, cs.Status)
+	}
+	fmt.Println(stats.Note)
+	return 0
 }

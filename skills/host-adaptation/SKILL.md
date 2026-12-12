@@ -12,9 +12,11 @@ desktop app, that browser — plus this user and this project. The goal
 is a host that gets more production-grade over time, **without the gate
 ever getting weaker to get there**.
 
-Honesty note: v0 ships this model and the `memory/` templates; the
-learning loop is run by the agent following this skill, not by an
-automated system. Never claim adaptations happened that weren't recorded.
+Honesty note: the `memory/` templates and this skill carry the model;
+usefulness feedback is now measurable in the CLI (`pqh feedback` /
+`pqh stats`, below). The rest of the learning loop is run by the agent
+following this skill, not by an automated system. Never claim
+adaptations happened that weren't recorded.
 
 ## The host profile
 
@@ -99,6 +101,33 @@ Attribute every failure before adapting — the fix depends on the cause:
 6. Privacy: the profile stores capabilities and lessons, not secrets,
    not user data, not code excerpts beyond what's needed to name a
    failure class.
+
+## Usefulness feedback (deterministic, CLI-measured)
+
+After a gate run, when the user marks a finding useful or not-useful,
+record it — do not just note it in prose:
+
+```bash
+pqh feedback --check PQH-SEC-009 --not-useful --reason "route is behind gateway auth"
+pqh feedback --check PQH-SEC-001 --useful
+pqh stats            # per-check rates; --json for machines
+```
+
+Entries append to `.pqh/feedback.jsonl` (timestamp, check, useful,
+reason, gate version, catalogue hash). Reasons are capped at 500
+chars and secret-like strings are rejected with nothing written —
+describe the finding, never paste a credential. Unknown check IDs
+are errors. History is append-only; never edit past entries.
+
+`pqh stats` applies the Tricorder thresholds with a sample guard:
+at ≥10 samples, ≥10% not-useful flags **probation** and >25% flags
+**human review required**; below 10 samples a check is
+insufficient-data and never flagged. Probation/review workflow:
+reproduce the false positives, fix detection or wording, add a
+regression test — and only then consider demotion, which still
+requires measured false-positive evidence, human approval, and an
+expiry (invariant 2). Stats never auto-demote or disable a check;
+feedback tunes noise, never the blocking rules by itself.
 
 ## When to run this
 
