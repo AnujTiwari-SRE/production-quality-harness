@@ -18,6 +18,12 @@ Polish (logic version 8, catalogue hash `810da02b84426984`):
   `package-lock.json`/`go.mod`/`requirements.txt`. Workspace/link/
   file/git dependencies are skipped; a recognised lockfile that
   yields nothing is UNKNOWN, never a silent pass.
+- **Deterministic probe/audit tests**: offline `httptest` coverage for
+  `pqh probe` (health status/timeout, each security header, plain-HTTP
+  loopback rules, Supabase anon-read outcomes, anon key never echoed
+  to stdout/stderr/JSON) and `--audit-deps` (OSV severity mapping,
+  clean response, 500/429/malformed/mismatched-count/timeout all
+  UNKNOWN, never PASS). No external network or flaky timing in CI.
 
 ## [0.5.0] — framework heuristics, MCP, feedback loop, calibration
 

@@ -22,6 +22,14 @@ What backs the claims above, and what does not:
   suppression expiry/counting, UNKNOWN-blocks-at-paid, catalogue
   hash stamping, and secret-values-never-in-report. `go test ./...` is
   green; gofmt and `go vet` are clean.
+- **Offline network-feature tests.** `pqh probe` and `--audit-deps` are
+  covered by deterministic `httptest` tests (no external network in CI):
+  health 200/500/timeout, each security header missing individually,
+  plain-HTTP non-loopback vs loopback, Supabase anon reads
+  (rows/401/403/empty, key never echoed), OSV severity mapping
+  (numeric CVSS ≥ 9 critical, textual capped high), and every OSV
+  failure mode (500/429/malformed/mismatched count/timeout) proving
+  UNKNOWN, never PASS.
 - **Fixtures as known answers.** `testdata/badapp` must FAIL (it does, at
   every profile, score 39/100 at public) and `testdata/goodapp` must PASS
   (it does, 100/100 at paid). These are release blockers for this repo
