@@ -1,8 +1,11 @@
 package check
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -120,6 +123,12 @@ func (s *scanner) scanFileContent(f fileInfo, providerOnly bool) {
 		}
 		return
 	case readTooLarge:
+		if isLockfileName(f.rel) && s.scanLargeLockfile(f) {
+			// Provider-scanned by streaming (bounded memory); a
+			// >1 MiB lockfile is normal in monorepos, not UNKNOWN.
+			s.scanned++
+			return
+		}
 		if isSafeAssetExt(f.rel) {
 			s.unscanned++
 		} else {
@@ -178,10 +187,18 @@ func (s *scanner) scanLineForSecrets(rel string, lines []string, i int, line, lo
 		}
 	}
 	if privateKeyHeaderRe.MatchString(line) && hasKeyMaterial(lines, i) {
-		s.addPath("PQH-SEC-001", finding.SeverityCritical,
-			"Possible committed secret (private key block)", rel,
+		// A test-certificate private key under integration/test/
+		// sample paths (nest's tcp-tls privkey.pem) is a fixture:
+		// info. Everywhere else — docs included — a private key
+		// block stays critical.
+		sev, title := finding.SeverityCritical, "Possible committed secret (private key block)"
+		if isDowngradeContext(rel) {
+			sev, title = finding.SeverityInfo, "Private key block in test/integration context (downgraded, not blocking)"
+		}
+		s.addPath("PQH-SEC-001", sev,
+			title, rel,
 			fmt.Sprintf("%s:%d contains a private key block (value redacted)", rel, i+1),
-			"Remove the key, rotate it (it is compromised once committed), and load it from a secret manager.",
+			"Remove the key, rotate it (it is compromised once committed), and load it from a secret manager. Test certificates must never be reused outside tests.",
 			"Microsoft SDL / Engineering Playbook: credential scanning")
 		return
 	}
@@ -196,9 +213,18 @@ func (s *scanner) scanLineForSecrets(rel string, lines []string, i int, line, lo
 	if m := urlPasswordScanRe.FindStringSubmatch(line); m != nil {
 		host, pass := m[4], m[3]
 		if !isLoopbackHost(host) && !dummyValue(pass) && !placeholderValueRe.MatchString(pass) &&
+			!placeholderishValue(pass) && !strings.ContainsAny(pass, "[]<>{}") &&
 			!strings.Contains(pass, "${") && len(pass) >= 8 {
-			s.addPath("PQH-SEC-001", finding.SeverityCritical,
-				"Possible committed secret (URL with embedded password)", rel,
+			// Docs/example/test URLs and .env.sample/.example
+			// placeholders are info; a URL password in production
+			// code/config stays critical. Bracketed placeholders
+			// (protocol://[user]:[password]@host) are not findings.
+			sev, title := finding.SeverityCritical, "Possible committed secret (URL with embedded password)"
+			if isDocsContext(rel) || isDowngradeContext(rel) {
+				sev, title = finding.SeverityInfo, "URL with embedded password in docs/test/example context (downgraded, not blocking)"
+			}
+			s.addPath("PQH-SEC-001", sev,
+				title, rel,
 				fmt.Sprintf("%s:%d embeds a password in a %s URL (value redacted)", rel, i+1, m[1]),
 				"Remove the credential from the URL, rotate it, and build the URL from environment variables at runtime.",
 				"Microsoft SDL / Engineering Playbook: credential scanning")
@@ -224,7 +250,7 @@ func (s *scanner) scanLineForSecrets(rel string, lines []string, i int, line, lo
 		if sensitive && !exempt && len(value) >= 12 && !dummyValue(value) &&
 			!placeholderValueRe.MatchString(value) && !strings.Contains(value, "${") {
 			sev, title := finding.SeverityCritical, "Sensitive secret in public client env var"
-			if isTestContext(rel) {
+			if isDowngradeContext(rel) {
 				sev, title = finding.SeverityInfo, "Sensitive public env var in test/fixture context (downgraded, not blocking)"
 			}
 			s.addPath("PQH-SEC-011", sev, title, rel,
@@ -258,6 +284,16 @@ func (s *scanner) scanLineForSecrets(rel string, lines []string, i int, line, lo
 	if strings.EqualFold(key, "credentials") &&
 		(value == "include" || value == "same-origin" || value == "omit") {
 		return // fetch() credentials mode enum, not a secret
+	}
+	if humanLabelValue(key, value) {
+		return // i18n label / name restatement, not a credential
+	}
+	if uuidValueRe.MatchString(value) && !credentialExactKey(key) {
+		// Public identifiers in UUID form (WebAuthn AAGUIDs like
+		// GooglePasswordManager = "ea9b8d66-…", brand/platform IDs)
+		// are not credentials. A UUID assigned to an exact
+		// secret/password/token key still blocks below.
+		return
 	}
 	if publicByDesign(key, value, lines, i) || constantNameValue(key, value, line) {
 		return
@@ -301,9 +337,12 @@ func urlHostLoopback(value string) bool {
 }
 
 func hasTokenBoundary(line string, loc []int) bool {
+	// '=' is an assignment delimiter (KEY=sk_live_… in an env file),
+	// not part of the token; base64 blobs are still excluded by the
+	// run characters on the other side.
 	isRun := func(b byte) bool {
 		return b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' ||
-			b == '+' || b == '/' || b == '=' || b == '_'
+			b == '+' || b == '/' || b == '_'
 	}
 	if loc[0] > 0 && isRun(line[loc[0]-1]) {
 		return false
@@ -334,14 +373,17 @@ func hasKeyMaterial(lines []string, i int) bool {
 }
 
 func classifyAssignment(rel, line, value string, generated bool) (finding.Severity, string) {
-	if dummyValue(value) {
+	if dummyValue(value) || placeholderishValue(value) {
 		return finding.SeverityInfo, "dummy/placeholder value"
 	}
 	if generated {
 		return finding.SeverityInfo, "generated file"
 	}
-	if isTestContext(rel) {
-		return finding.SeverityInfo, "test/fixture context"
+	if isDocsContext(rel) {
+		return finding.SeverityInfo, "documentation"
+	}
+	if isDowngradeContext(rel) {
+		return finding.SeverityInfo, "test/fixture/example context"
 	}
 	if isCIContext(rel) {
 		return finding.SeverityInfo, "CI workflow context"
@@ -495,8 +537,15 @@ func constantNameValue(key, value, line string) bool {
 			}
 		}
 	}
+	// Identifier constants: *_TOKEN_IDENTIFIER / *_JOB_DEFINITION_ID
+	// name a thing; the value is that name, not a credential.
+	upperKey := strings.ToUpper(key)
+	if (strings.HasSuffix(upperKey, "_IDENTIFIER") || strings.HasSuffix(upperKey, "_ID") ||
+		strings.Contains(upperKey, "IDENTIFIER")) && dottedIdentRe.MatchString(value) {
+		return true
+	}
 	lowerKey := strings.ToLower(key)
-	for _, marker := range []string{"type", "name", "template", "method", "field", "kind", "middlewareid"} {
+	for _, marker := range []string{"type", "name", "template", "method", "field", "kind", "middlewareid", "identifier"} {
 		if strings.Contains(lowerKey, marker) && identValueRe.MatchString(value) {
 			return true
 		}
@@ -567,6 +616,225 @@ func isGeneratedFile(rel, content string) bool {
 	return strings.Contains(lower, "@generated") ||
 		strings.Contains(lower, "code generated") && strings.Contains(lower, "do not edit") ||
 		strings.Contains(lower, "auto-generated") || strings.Contains(lower, "autogenerated")
+}
+
+var dottedIdentRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*)*$`)
+
+// placeholderishValue: a value that announces itself as a placeholder
+// (replace-me / change-me / example / your-…, or the cafebabe /
+// deadbeef hex placeholders). Such values are info at most, never
+// critical — in IaC, assignments, and env files alike.
+func placeholderishValue(v string) bool {
+	lower := strings.ToLower(v)
+	// example.com is a host, not a placeholder value: a real URL
+	// password at db.example.com must stay critical.
+	for _, host := range []string{"example.com", "example.org", "example.net"} {
+		lower = strings.ReplaceAll(lower, host, "")
+	}
+	for _, marker := range []string{
+		"replace-me", "replace_me", "change-me", "change_me",
+		"example", "your-", "your_", "cafebabe", "deadbeef", "feedface",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func pathSegmentsLower(rel string) []string {
+	return strings.Split(strings.ToLower(rel), "/")
+}
+
+// isDocsContext: documentation paths and markdown files. Assignment
+// and URL-password findings there are info; provider-format keys and
+// private keys in docs stay critical.
+func isDocsContext(rel string) bool {
+	lower := strings.ToLower(rel)
+	if strings.HasSuffix(lower, ".md") || strings.HasSuffix(lower, ".mdx") ||
+		strings.HasSuffix(lower, ".markdown") {
+		return true
+	}
+	for _, seg := range pathSegmentsLower(rel) {
+		if seg == "docs" || seg == "doc" || seg == "documentation" ||
+			strings.HasPrefix(seg, "docs_") || strings.HasPrefix(seg, "docs-") ||
+			strings.HasSuffix(seg, "-docs") {
+			return true
+		}
+	}
+	return false
+}
+
+// isDowngradeContext: test/testing/sample/example/integration/fixture
+// paths (including .spec. files and .sample/.example/.template file
+// suffixes). Credential assignments, URL passwords, test-certificate
+// private keys, and service-role references there are info;
+// provider-format keys stay critical everywhere.
+func isDowngradeContext(rel string) bool {
+	if isTestContext(rel) {
+		return true
+	}
+	base := strings.ToLower(filepath.Base(rel))
+	for _, suffix := range []string{".sample", ".example", ".template"} {
+		if strings.HasSuffix(base, suffix) {
+			return true
+		}
+	}
+	for _, seg := range pathSegmentsLower(rel) {
+		switch seg {
+		case "testing", "sample", "samples", "integration", "integrations", "fixture":
+			return true
+		}
+	}
+	return false
+}
+
+// humanLabelValue: the assigned value is a human/i18n label or a
+// restatement of the key's own name, not a credential — e.g.
+// password: 'label.password', 'auth.password.label', a value with
+// spaces, access_token: 'access_token', AUTH_TOKEN = 'auth.token',
+// or a canonical-mapping value that restates its dotted key.
+// Provider-format keys are scanned before this and never exempted.
+var uuidValueRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// credentialExactKey: the key itself names a credential (ends in
+// secret/password/token/api_key/credential), as opposed to merely
+// containing the word (GooglePasswordManager, passwordResetUrl).
+func credentialExactKey(key string) bool {
+	k := strings.ToLower(key)
+	for _, suf := range []string{"secret", "password", "passwd", "token", "api_key", "apikey", "api-key", "credential", "private_key", "privatekey"} {
+		if k == suf || strings.HasSuffix(k, "_"+suf) || strings.HasSuffix(k, "-"+suf) || strings.HasSuffix(k, "."+suf) {
+			return true
+		}
+	}
+	return false
+}
+
+func humanLabelValue(key, value string) bool {
+	if strings.Contains(value, " ") {
+		return true
+	}
+	lower := strings.ToLower(value)
+	if strings.HasPrefix(lower, "label.") || strings.HasPrefix(lower, "labels.") ||
+		strings.Contains(lower, ".label.") || strings.HasSuffix(lower, ".label") {
+		return true
+	}
+	if strings.Contains(value, ".") && dottedIdentRe.MatchString(value) {
+		parts := strings.Split(lower, ".")
+		switch parts[0] {
+		case "label", "labels", "message", "messages", "i18n", "translation", "translations":
+			return true
+		}
+		switch parts[len(parts)-1] {
+		case "label", "title", "name", "placeholder", "hint", "description", "text", "message", "auth", "session", "cookie":
+			return true
+		}
+	}
+	// Value restates the key name (normalised): equal, or a
+	// name-shaped substring of it. The reverse (key word inside a
+	// longer value, e.g. password inside a real password) is NOT
+	// exempt.
+	if len(value) <= 64 && dottedIdentRe.MatchString(value) {
+		norm := func(s string) string {
+			var b strings.Builder
+			for _, r := range strings.ToLower(s) {
+				if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+					b.WriteRune(r)
+				}
+			}
+			return b.String()
+		}
+		nv, nk := norm(value), norm(key)
+		if len(nv) >= 8 && strings.Contains(nk, nv) {
+			return true
+		}
+	}
+	return false
+}
+
+// contentHasProviderSecret reports whether content contains a
+// provider-format credential (the SEC-002 template guardrail).
+// Assignment-shaped values do not count; provider formats do.
+func contentHasProviderSecret(content string) bool {
+	lines := strings.Split(content, "\n")
+	for i, line := range lines {
+		for _, p := range providerPatterns {
+			for _, loc := range p.re.FindAllStringIndex(line, -1) {
+				token := line[loc[0]:loc[1]]
+				if !isPlaceholderToken(token) && hasTokenBoundary(line, loc) {
+					return true
+				}
+			}
+		}
+		if privateKeyHeaderRe.MatchString(line) && hasKeyMaterial(lines, i) {
+			return true
+		}
+	}
+	return gcpServiceAcctRe.MatchString(content) && strings.Contains(content, "private_key")
+}
+
+// scanLargeLockfile provider-scans a lockfile over the content cap by
+// streaming fixed chunks with overlap, so a real key in a 1.17 MB
+// package-lock.json still blocks and the file is not UNKNOWN.
+// Returns false when the file cannot be read (caller reports
+// UNKNOWN as before).
+func (s *scanner) scanLargeLockfile(f fileInfo) bool {
+	file, err := os.Open(filepath.Join(s.root, filepath.FromSlash(f.rel)))
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	reader := bufio.NewReaderSize(file, 64<<10)
+	reported := map[string]bool{}
+	var tail string
+	buf := make([]byte, 64<<10)
+	for {
+		n, err := reader.Read(buf)
+		if n > 0 {
+			text := tail + string(buf[:n])
+			for _, p := range providerPatterns {
+				for _, loc := range p.re.FindAllStringIndex(text, -1) {
+					token := text[loc[0]:loc[1]]
+					if isPlaceholderToken(token) || !hasTokenBoundary(text, loc) || reported[token] {
+						continue
+					}
+					reported[token] = true
+					s.addPath("PQH-SEC-001", finding.SeverityCritical,
+						"Possible committed secret ("+p.name+")", f.rel,
+						fmt.Sprintf("%s matches %s pattern in large lockfile (value redacted)", f.rel, p.name),
+						"Remove the secret, rotate it (it is compromised once committed), and load it from the environment or a secret manager.",
+						"Microsoft SDL / Engineering Playbook: credential scanning")
+				}
+			}
+			if privateKeyHeaderRe.MatchString(text) && !reported["private-key"] {
+				if idx := privateKeyHeaderRe.FindStringIndex(text); idx != nil {
+					rest := strings.TrimSpace(text[idx[1]:])
+					if len(rest) >= 40 && base64LineRe.MatchString(strings.Fields(rest)[0]) {
+						reported["private-key"] = true
+						sev, title := finding.SeverityCritical, "Possible committed secret (private key block)"
+						if isDowngradeContext(f.rel) {
+							sev, title = finding.SeverityInfo, "Private key block in test/integration context (downgraded, not blocking)"
+						}
+						s.addPath("PQH-SEC-001", sev, title, f.rel,
+							f.rel+" contains a private key block in large lockfile (value redacted)",
+							"Remove the key, rotate it, and load it from a secret manager.",
+							"Microsoft SDL / Engineering Playbook: credential scanning")
+					}
+				}
+			}
+			if len(text) > 512 {
+				tail = text[len(text)-512:]
+			} else {
+				tail = text
+			}
+		}
+		if err == io.EOF {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+	}
 }
 
 // countTodoMarkers counts TODO/FIXME/XXX/HACK word occurrences

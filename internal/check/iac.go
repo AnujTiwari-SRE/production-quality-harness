@@ -49,6 +49,32 @@ func (s *scanner) sec001Lines() map[string]bool {
 	return out
 }
 
+// iacSeverity (IAC-010/013/014 calibration): compose/Dockerfile in
+// test/testing/sample/example/integration/fixture paths is info,
+// not critical/high — those stacks are local fixtures. Root/prod
+// compose and Dockerfiles keep full severity (awesome-compose-style
+// example defaults at non-example paths stay as-is: documented
+// noise, not a false-positive fix).
+func iacSeverity(rel string, base finding.Severity) finding.Severity {
+	if isDowngradeContext(rel) {
+		return finding.SeverityInfo
+	}
+	return base
+}
+
+// iacSecretSeverity: a placeholder value (replace-me / change-me /
+// example / your-…) is info at most even in prod compose; a literal
+// secret in a downgrade-context stack is info; otherwise critical.
+func iacSecretSeverity(rel, value string) (finding.Severity, string) {
+	if placeholderishValue(value) || placeholderValueRe.MatchString(value) {
+		return finding.SeverityInfo, " (placeholder value, not blocking)"
+	}
+	if isDowngradeContext(rel) {
+		return finding.SeverityInfo, " in test/sample/example context (downgraded, not blocking)"
+	}
+	return finding.SeverityCritical, ""
+}
+
 func (s *scanner) checkIaC() {
 	s.checkTerraform()
 	s.checkAnsible()
@@ -504,10 +530,11 @@ func (s *scanner) checkDockerIaC() {
 			if m := dockerEnvRe.FindStringSubmatch(raw); m != nil {
 				key, value := m[2], m[3]
 				if secretLikeEnvKey(key) && !strings.Contains(value, "$") &&
-					!dummyValue(value) && !placeholderValueRe.MatchString(value) && len(value) >= 6 &&
+					!dummyValue(value) && len(value) >= 6 &&
 					!secLines[fmt.Sprintf("%s:%d", f.rel, lineNo)] {
-					s.addPath("PQH-IAC-010", finding.SeverityCritical,
-						"Secret baked into Docker image via "+m[1], f.rel,
+					sev, suffix := iacSecretSeverity(f.rel, value)
+					s.addPath("PQH-IAC-010", sev,
+						"Secret baked into Docker image via "+m[1]+suffix, f.rel,
 						fmt.Sprintf("%s:%d sets %s to a literal value (value redacted); it ships in the image layers/history", f.rel, lineNo, key),
 						"Never put secrets in ENV/ARG. Inject at runtime from the orchestrator/secret manager, and rotate the exposed value.",
 						srcCISDocker)
@@ -613,25 +640,25 @@ func (s *scanner) checkCompose() {
 			}
 			switch {
 			case trimmed == "privileged: true":
-				s.addPath("PQH-IAC-013", finding.SeverityCritical,
+				s.addPath("PQH-IAC-013", iacSeverity(f.rel, finding.SeverityCritical),
 					"Compose service runs privileged", f.rel,
 					fmt.Sprintf("%s:%d service %s sets privileged: true; container isolation is effectively off", f.rel, lineNo, service),
 					"Remove privileged mode and grant only the specific capabilities/devices the service needs.",
 					srcCompose)
 			case trimmed == "network_mode: host" || trimmed == `network_mode: "host"`:
-				s.addPath("PQH-IAC-014", finding.SeverityHigh,
+				s.addPath("PQH-IAC-014", iacSeverity(f.rel, finding.SeverityHigh),
 					"Compose service uses host networking", f.rel,
 					fmt.Sprintf("%s:%d service %s sets network_mode: host; it shares the host network namespace", f.rel, lineNo, service),
 					"Use bridge networking with explicit published ports; host mode exposes every listening socket on the host.",
 					srcCompose)
 			case strings.Contains(raw, "/var/run/docker.sock"):
-				s.addPath("PQH-IAC-013", finding.SeverityCritical,
+				s.addPath("PQH-IAC-013", iacSeverity(f.rel, finding.SeverityCritical),
 					"Compose service mounts the Docker socket", f.rel,
 					fmt.Sprintf("%s:%d service %s mounts /var/run/docker.sock; that is root-equivalent control of the host", f.rel, lineNo, service),
 					"Remove the socket mount. If the service must control Docker, use a scoped, authenticated proxy and treat it as host-admin.",
 					srcCompose)
 			case regexp.MustCompile(`^\s*-\s*["']?/\s*:`).MatchString(raw):
-				s.addPath("PQH-IAC-013", finding.SeverityCritical,
+				s.addPath("PQH-IAC-013", iacSeverity(f.rel, finding.SeverityCritical),
 					"Compose service mounts the host root filesystem", f.rel,
 					fmt.Sprintf("%s:%d service %s mounts / from the host", f.rel, lineNo, service),
 					"Mount only the specific directories the service needs, read-only where possible.",
@@ -640,7 +667,7 @@ func (s *scanner) checkCompose() {
 			if inCapAdd {
 				cap := strings.Trim(strings.TrimPrefix(trimmed, "- "), `"'`)
 				if cap == "SYS_ADMIN" || cap == "ALL" {
-					s.addPath("PQH-IAC-014", finding.SeverityHigh,
+					s.addPath("PQH-IAC-014", iacSeverity(f.rel, finding.SeverityHigh),
 						"Compose service adds dangerous capability "+cap, f.rel,
 						fmt.Sprintf("%s:%d service %s adds cap %s", f.rel, lineNo, service, cap),
 						"Drop ALL capabilities and add back only the narrow ones required; SYS_ADMIN is close to privileged.",
@@ -663,7 +690,7 @@ func (s *scanner) checkCompose() {
 			if m := composePortRe.FindStringSubmatch(raw); m != nil {
 				hostIP, hostPort := m[1], m[2]
 				if adminDBPorts[hostPort] && hostIP != "127.0.0.1:" {
-					s.addPath("PQH-IAC-014", finding.SeverityHigh,
+					s.addPath("PQH-IAC-014", iacSeverity(f.rel, finding.SeverityHigh),
 						"Compose publishes admin/database port "+hostPort+" to all interfaces", f.rel,
 						fmt.Sprintf("%s:%d service %s publishes host port %s without a loopback bind", f.rel, lineNo, service, hostPort),
 						"Bind admin/database ports to 127.0.0.1 (\"127.0.0.1:"+hostPort+":...\") or remove the published port and use the internal network.",
@@ -678,10 +705,11 @@ func (s *scanner) checkCompose() {
 					key, value = m[1], m[2]
 				}
 				if key != "" && secretLikeEnvKey(key) && !strings.Contains(value, "${") &&
-					!dummyValue(value) && !placeholderValueRe.MatchString(value) && len(value) >= 6 &&
+					!dummyValue(value) && len(value) >= 6 &&
 					!secLines[fmt.Sprintf("%s:%d", f.rel, lineNo)] {
-					s.addPath("PQH-IAC-010", finding.SeverityCritical,
-						"Plain-text secret in compose environment", f.rel,
+					sev, suffix := iacSecretSeverity(f.rel, value)
+					s.addPath("PQH-IAC-010", sev,
+						"Plain-text secret in compose environment"+suffix, f.rel,
 						fmt.Sprintf("%s:%d sets %s to a literal value (value redacted)", f.rel, lineNo, key),
 						"Reference secrets from the environment or a secret manager (${VAR} / env_file outside version control) and rotate the exposed value.",
 						srcCompose)

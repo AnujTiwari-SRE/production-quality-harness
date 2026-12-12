@@ -181,12 +181,12 @@ func TestCalibrationEnvFilesParsed(t *testing.T) {
 	if hasSeverity(report, "PQH-SEC-002", finding.SeverityCritical) {
 		t.Errorf("loopback/dummy template values must not be critical; got %+v", report.Findings)
 	}
-	// Guardrails: secret-like value, URL password, template with real value.
+	// Guardrails: secret-like value and URL password in a real env
+	// file stay critical. (Template/test env files are info unless
+	// provider-format — see calibration2_test.go.)
 	for name, files := range map[string]map[string]string{
 		"secret value": {".env": "STRIPE_SECRET_KEY=" + "sk_live_" + "1234567890abcdefghij\n"},
 		"url password": {".env": "DATABASE_URL=postgres://app:" + "s3cr3tpass99" + "@db.example.com/app\n"},
-
-		"template value": {".env.example": "API_SECRET=" + "s3cr3t-value-9f8e7d6c\n"},
 	} {
 		report = runSeed(t, files, finding.ProfilePublic)
 		if !hasSeverity(report, "PQH-SEC-002", finding.SeverityCritical) || report.Verdict != finding.VerdictFail {

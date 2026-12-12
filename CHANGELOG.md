@@ -4,9 +4,44 @@ All notable changes to production-quality-harness are recorded here.
 Format follows Keep a Changelog; versions follow SemVer once releases
 begin.
 
-## [Unreleased]
+## [0.5.0] — framework heuristics, MCP, feedback loop, calibration
 
-Phase 4 of the v0.5.0 upgrade (version stays 0.4.0 until Phase 5):
+Calibration round 2 (17 real repos, docs/CALIBRATION.md; logic
+version 7, catalogue hash `b26fc82d693a92a2`):
+
+- **Lockfiles by size, not content**: REL-001 uses the walk's file
+  list/size, so a >1 MiB monorepo lockfile satisfies nested
+  manifests; large lockfiles are provider-scanned by streaming
+  instead of UNKNOWN.
+- **Secret calibration**: credential assignments and URL passwords
+  in docs/markdown and test/testing/sample/example/integration/
+  fixture paths are info; i18n labels and key-name restatements are
+  not findings; a test-certificate private key in integration/test
+  paths is info. Provider-format keys and private keys elsewhere
+  (docs included) stay critical.
+- **Env templates**: `.env.example`/`.env.sample`/`.env.template`/
+  `.env.test` secret-like values are info, critical only for a
+  provider-format key.
+- **SEC-008**: privileged `NEXT_PUBLIC_` names must carry
+  SECRET/SERVICE_ROLE/PRIVATE/PASSWORD/TOKEN (bare KEY/SITE_KEY/
+  SUPPORT_EMAIL are public by design); `*.d.ts` excluded;
+  service-role references are critical only in client-looking
+  paths, info in test and server/lib/sdk code.
+- **SEC-009/010 heuristics**: wrapper exports (`withWorkspace`/
+  `withSession`/`withAuth`…), `parseRequest`, session/user getters,
+  and password/TOTP verification helpers count as guards; library
+  internals and commented examples are not routes. SEC-010 covers
+  only payment webhooks in route-handler entry files (lib/scripts/
+  process/transform helpers and non-payment webhooks excluded).
+- **UUID identifiers**: public UUIDs (WebAuthn AAGUIDs) assigned
+  to non-credential names are not secrets; a UUID on an exact
+  secret/password/token key still blocks.
+- **IaC calibration**: placeholder values (replace-me/change-me/
+  example/your-…) are info at most; compose/Dockerfile
+  IAC-010/013/014 in test/sample/example/integration paths are
+  info. Root/prod compose literal secrets stay critical.
+
+Phase 4 (lighter footprint, tighter README):
 
 - **Lite bundle**: `scripts/install.sh --lite` / `install.ps1 -Lite`
   install a compact 2-skill bundle for smaller/faster models —
@@ -21,9 +56,7 @@ Phase 4 of the v0.5.0 upgrade (version stays 0.4.0 until Phase 5):
   `docs/CONVEYOR.md`, `docs/CATALOGUE.md`, `docs/EVIDENCE.md`
   (diagrams embedded there, linked from README).
 
-Phase 1 of the v0.5.0 upgrade (version stays 0.4.0 until Phase 5;
-catalogue 41 → 46 checks, logic version 5, catalogue hash
-`78e28e0809e55a02`):
+Phase 1 (framework/bundle/supply-chain; catalogue 41 → 46 checks):
 
 - **Framework heuristics (warn-first, labelled)**: `PQH-SEC-009`
   mutation routes (Next.js `app/api/**/route.*`, Express/Fastify,
@@ -54,7 +87,7 @@ catalogue 41 → 46 checks, logic version 5, catalogue hash
   SEC-009/010/011, `testdata/framework-good` PASSes clean at paid.
 
 
-Phase 2 of the v0.5.0 upgrade (version stays 0.4.0 until Phase 5):
+Phase 2 (working stdio MCP server):
 
 - **`pqh mcp` stdio MCP server** (JSON-RPC 2.0, newline-delimited,
   stdlib only): `initialize` (protocol negotiation), `ping`,
@@ -69,7 +102,7 @@ Phase 2 of the v0.5.0 upgrade (version stays 0.4.0 until Phase 5):
   Verified by unit tests + smoke test; a recorded session in each
   desktop host is still pending and labelled as such.
 
-Phase 3 of the v0.5.0 upgrade (version stays 0.4.0 until Phase 5):
+Phase 3 (deterministic feedback + precision loop):
 
 - **`pqh feedback` + `pqh stats`**: deterministic precision loop.
   Feedback appends JSONL to `.pqh/feedback.jsonl` (validated check

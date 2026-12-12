@@ -47,7 +47,7 @@ Real output on this repository itself, at the strictest profile:
 ```text
 $ ./pqh check . --profile paid
 Production gate: PASS  (profile: paid, score: 100/100, 136 files scanned)
-Gate version 0.4.0, catalogue 78e28e0809e55a02, suppressions: 0, unknowns: 0
+Gate version 0.5.0, catalogue b26fc82d693a92a2, suppressions: 0, unknowns: 0
 
 [security-privacy]
   INFO     PQH-SEC-001 Credential assignment in test/fixture context (downgraded, not blocking)
@@ -64,7 +64,7 @@ source):
 ```text
 $ ./pqh check testdata/badapp --profile public
 Production gate: FAIL  (profile: public, score: 39/100, 2 files scanned)
-Gate version 0.4.0, catalogue 78e28e0809e55a02, suppressions: 0, unknowns: 0
+Gate version 0.5.0, catalogue b26fc82d693a92a2, suppressions: 0, unknowns: 0
 
 [security-privacy]
   CRITICAL PQH-SEC-001 Possible committed secret (hardcoded credential assignment)
@@ -87,7 +87,7 @@ And the known-good fixture:
 ```text
 $ ./pqh check testdata/goodapp --profile paid
 Production gate: PASS  (profile: paid, score: 100/100, 8 files scanned)
-Gate version 0.4.0, catalogue 78e28e0809e55a02, suppressions: 0, unknowns: 0
+Gate version 0.5.0, catalogue b26fc82d693a92a2, suppressions: 0, unknowns: 0
 No findings. Deterministic checks passed; run the five-angle verification before shipping.
 ```
 
@@ -170,7 +170,7 @@ Verdicts:
   statement that nothing was verified.
 
 The 0–100 score is a summary signal only. The verdict, not the score,
-decides the gate. Formula (v0.4.0): each finding deducts by severity
+decides the gate. Formula (v0.5.0): each finding deducts by severity
 (critical 25, high 10, medium 4, low 1, info 0), but the total deduction
 from any single check is capped at 40 — one noisy check firing 89 times
 cannot zero the score on its own, while four distinct critical checks
@@ -214,8 +214,8 @@ PASS WITH FIXES. Unknown config fields are rejected.
 
 ## Check catalogue (v0)
 
-46 deterministic checks in gate 0.4.0 (Phase 1 of the v0.5.0 upgrade; version bumps at Phase 5) (catalogue hash
-`78e28e0809e55a02`, which also covers a detection-logic version — bumped whenever detection behaviour changes, so a PASS cannot silently change meaning; the hash proves which catalogue+logic ran, not that the binary is unmodified). Catalogue severities are ceilings: calibration may emit below them (info in test context), never above. Run `./pqh catalogue` for the live list — it is the
+46 deterministic checks in gate 0.5.0 (catalogue hash
+`8ae25e91f2c4c656`, which also covers a detection-logic version — bumped whenever detection behaviour changes, so a PASS cannot silently change meaning; the hash proves which catalogue+logic ran, not that the binary is unmodified). Catalogue severities are ceilings: calibration may emit below them (info in test context), never above. Run `./pqh catalogue` for the live list — it is the
 source of truth, and any change to it changes the hash stamped on every
 verdict.
 

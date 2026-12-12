@@ -25,14 +25,14 @@ import (
 // ToolVersion is reported in every report. It is a var so release
 // builds can stamp it from the tag:
 // -ldflags "-X github.com/AnujTiwari-SRE/production-quality-harness/internal/check.ToolVersion=X.Y.Z"
-var ToolVersion = "0.4.0"
+var ToolVersion = "0.5.0"
 
 // LogicVersion versions detection logic itself. It is folded into
 // CatalogueHash and MUST be bumped whenever detection behaviour
 // changes, so a PASS cannot silently change meaning. The hash proves
 // which catalogue+logic version ran; it does not prove the binary
 // was built from unmodified source.
-const LogicVersion = "5"
+const LogicVersion = "7"
 
 // Config is the optional project config at .pqh/config.json.
 type Config struct {
@@ -177,6 +177,7 @@ type scanner struct {
 	scanned       int
 	unscanned     int
 	byRel         map[string]bool
+	fileSizes     map[string]int64
 	findings      []finding.Finding
 	unknowns      []finding.Unknown
 	todo          int
@@ -268,7 +269,7 @@ func RunWithOptions(root string, profile finding.Profile, opts Options) (*findin
 		}
 	}
 
-	s := &scanner{root: abs, byRel: map[string]bool{}, cache: map[string]cachedRead{}}
+	s := &scanner{root: abs, byRel: map[string]bool{}, fileSizes: map[string]int64{}, cache: map[string]cachedRead{}}
 	if err := s.walk(); err != nil {
 		return nil, err
 	}
@@ -611,6 +612,7 @@ func (s *scanner) walk() error {
 		}
 		s.filesSeen++
 		fi := fileInfo{rel: rel, size: info.Size()}
+		s.fileSizes[rel] = info.Size()
 		if inProviderScanDir(rel) {
 			s.providerFiles = append(s.providerFiles, fi)
 			return nil
@@ -783,7 +785,7 @@ func envSecretKeys(content string) []string {
 		} else if idx := strings.Index(value, " #"); idx >= 0 {
 			value = strings.TrimSpace(value[:idx])
 		}
-		if value == "" || dummyValue(value) || placeholderValueRe.MatchString(value) {
+		if value == "" || dummyValue(value) || placeholderValueRe.MatchString(value) || placeholderishValue(value) {
 			continue
 		}
 		// A URL password for a loopback host is local-dev config,
@@ -803,23 +805,48 @@ func isEnvTemplate(rel string) bool {
 	return base == ".env.example" || base == ".env.sample" || base == ".env.template"
 }
 
+// isEnvTemplateLike: template/test env files (.env.example, .env.sample,
+// .env.template, .env.test). Calibration: these carry placeholders and
+// local-test defaults by design, so secret-like values there are info,
+// not critical — unless a value is a provider-format key, which is a
+// leaked credential in any file (SEC-002 guardrail).
+func isEnvTemplateLike(rel string) bool {
+	return isEnvTemplate(rel) || filepath.Base(rel) == ".env.test"
+}
+
 // checkEnvFiles (SEC-002/003, v0.2 calibration): a committed env file
 // blocks only when it actually contains secret-like values. Public
 // defaults (.env.development with VITE_ flags and URLs — Excalidraw,
-// PocketBase) are an info note, not a critical. Templates are exempt
-// from presence findings but not from containing real secrets.
+// PocketBase) are an info note, not a critical. Template/test env
+// files are info for secret-like values, critical only for a
+// provider-format key.
 func (s *scanner) checkEnvFiles() {
 	publicDefaults := false
 	for _, f := range s.files {
-		if isEnvTemplate(f.rel) {
-			if content, ok := s.read(f.rel); ok {
+		if isEnvTemplateLike(f.rel) {
+			content, ok := s.read(f.rel)
+			switch {
+			case ok && contentHasProviderSecret(content):
+				s.envSecretCommitted = true
+				s.addPath("PQH-SEC-002", finding.SeverityCritical,
+					"Env template/test file contains a provider-format key", f.rel,
+					f.rel+" contains a provider-format credential (value redacted); template/test naming does not make a real key safe",
+					"Remove the key, rotate it (it is compromised once committed), and keep only names and placeholders in template/test env files.",
+					"Microsoft SDL: secrets management")
+			case ok:
 				if keys := envSecretKeys(content); len(keys) > 0 {
-					s.addPath("PQH-SEC-002", finding.SeverityCritical,
-						"Env template contains real-looking secret values", f.rel,
-						fmt.Sprintf("%s sets secret-like keys (%s) to non-placeholder values (values redacted)", f.rel, strings.Join(keys, ", ")),
-						"Templates carry names and placeholders only. Remove the values, rotate them, and keep real values in the deployment environment.",
+					s.addPath("PQH-SEC-002", finding.SeverityInfo,
+						"Env template/test file sets secret-like keys (downgraded, not blocking)", f.rel,
+						fmt.Sprintf("%s sets secret-like keys (%s) to non-placeholder values (values redacted); template/test env files carry local defaults by design", f.rel, strings.Join(keys, ", ")),
+						"No action required if these are placeholders/local-test defaults. If any value is a real credential, rotate it and replace it with a placeholder; provider-format keys block even here.",
 						"Microsoft SDL: secrets management")
 				}
+			default:
+				s.addPath("PQH-SEC-002", finding.SeverityInfo,
+					"Env template/test file could not be parsed (downgraded, not blocking)", f.rel,
+					f.rel+" is present and could not be parsed, so its values were not verified",
+					"Keep template/test env files small and text-only with placeholder values.",
+					"Microsoft SDL: secrets management")
 			}
 			continue
 		}
@@ -1001,16 +1028,27 @@ func (s *scanner) packageJSON() (*packageJSON, bool) {
 var lockfileNames = []string{"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", "bun.lock"}
 
 // lockfileOK: a lockfile exists beside the manifest (or at the root
-// for monorepos) and is not empty/trivial (C4).
+// for monorepos) and is non-empty. Existence/size come from the
+// walk's file list, never a content read: real monorepo lockfiles
+// exceed the 1 MiB content-scan cap (documenso's is 1.17 MB), and
+// reading them made every nested manifest report REL-001. Size > 2
+// keeps an empty "{}" artefact from counting as a lockfile.
 func (s *scanner) lockfileOK(dir string) bool {
 	for _, name := range lockfileNames {
 		for _, cand := range []string{joinRel(dir, name), name} {
-			if content, ok := s.read(cand); ok {
-				trimmed := strings.TrimSpace(content)
-				if len(trimmed) > 2 {
-					return true
-				}
+			if size, ok := s.fileSizes[cand]; ok && size > 2 {
+				return true
 			}
+		}
+	}
+	return false
+}
+
+func isLockfileName(rel string) bool {
+	base := filepath.Base(rel)
+	for _, name := range lockfileNames {
+		if base == name {
+			return true
 		}
 	}
 	return false
@@ -1352,39 +1390,7 @@ func (s *scanner) checkSupabaseHints() {
 			(strings.Contains(lower, "enable row level security") || strings.Contains(lower, "create policy")) {
 			rlsEvidence = true
 		}
-		if browserShippable(f.rel) && (strings.Contains(lower, "service_role") || strings.Contains(lower, "service-role")) {
-			s.addPath("PQH-SEC-008", finding.SeverityCritical,
-				"Service-role / privileged key referenced in client code", f.rel,
-				f.rel+" references a service-role key in client-shipped code (value not read)",
-				"Service-role keys bypass row-level security and must only exist on a server. Remove from client code, rotate the key, and use the anon key with RLS policies.",
-				"Research: vibe-coded RLS/authz failures (CVE-2025-48757 pattern)")
-		}
-		// Only files that can actually ship a NEXT_PUBLIC_ value to a
-		// browser count: JS/TS sources and env templates. A scanner or a
-		// doc merely naming the pattern is not exposure.
-		ext := strings.ToLower(filepath.Ext(f.rel))
-		// NEXT_PUBLIC_ privileged names fire in any shippable file
-		// type (code, config, env) — prose mentioning the pattern
-		// (.md) is not exposure.
-		shippable := ext == ".js" || ext == ".ts" || ext == ".jsx" || ext == ".tsx" ||
-			ext == ".mjs" || ext == ".cjs" || ext == ".json" || ext == ".yml" ||
-			ext == ".yaml" || ext == ".toml" || isEnvFile(f.rel) || isEnvTemplate(f.rel)
-		nextPublicSecret := false
-		for _, line := range strings.Split(lower, "\n") {
-			if !shippable {
-				break
-			}
-			if strings.Contains(line, "next_public_") && (strings.Contains(line, "secret") || strings.Contains(line, "service")) {
-				nextPublicSecret = true
-			}
-		}
-		if nextPublicSecret {
-			s.addPath("PQH-SEC-008", finding.SeverityCritical,
-				"Privileged key exposed via NEXT_PUBLIC_ variable", f.rel,
-				f.rel+" references a NEXT_PUBLIC_ secret/service variable, which ships to the browser",
-				"Anything NEXT_PUBLIC_ is public. Move privileged keys server-side and rotate them.",
-				"Research: secrets in client bundle")
-		}
+		s.checkPrivilegedKeyReference(f.rel, content, lower)
 	}
 	if usesSupabase && !rlsEvidence {
 		s.add("PQH-SEC-007", "security-privacy", finding.SeverityHigh,
@@ -1395,29 +1401,160 @@ func (s *scanner) checkSupabaseHints() {
 	}
 }
 
+var nextPublicNameRe = regexp.MustCompile(`(?i)NEXT_PUBLIC_[A-Z0-9_]+`)
+
+// privilegedNextPublicName: a NEXT_PUBLIC_ name is only privileged
+// when the NAME itself carries SECRET / SERVICE_ROLE / PRIVATE /
+// PASSWORD / TOKEN. Bare KEY, SITE_KEY (Turnstile/reCAPTCHA site keys
+// are public by design), SUPPORT_EMAIL, TERMS_OF_SERVICE_URL (the old
+// any-line "service" match) etc. are public by design: no finding.
+func privilegedNextPublicName(content string) (string, bool) {
+	for _, name := range nextPublicNameRe.FindAllString(content, -1) {
+		upper := strings.ToUpper(name)
+		if isPrivilegedPublicName(upper) {
+			return upper, true
+		}
+	}
+	return "", false
+}
+
+// isPrivilegedPublicName: the marker must name a credential value,
+// not a feature flag — NEXT_PUBLIC_DISABLE_EMAIL_PASSWORD_SIGNUP,
+// NEXT_PUBLIC_TOKEN_EXPIRY, and NEXT_PUBLIC_PRIVATE_MODE are flags,
+// while NEXT_PUBLIC_API_SECRET / _SERVICE_ROLE_KEY / _AUTH_TOKEN /
+// _PRIVATE_KEY name values that must never ship.
+func isPrivilegedPublicName(upper string) bool {
+	parts := strings.Split(upper, "_")
+	if len(parts) <= 2 {
+		return false
+	}
+	rest := parts[2:] // after NEXT_PUBLIC
+	switch rest[0] {
+	case "DISABLE", "ENABLE", "ALLOW", "HIDE", "SHOW", "REQUIRE", "USE", "IS", "HAS", "CAN":
+		return false // boolean flag name
+	}
+	for i, part := range rest {
+		next := ""
+		if i+1 < len(rest) {
+			next = rest[i+1]
+		}
+		switch part {
+		case "SECRET":
+			return true
+		case "SERVICE":
+			if next == "ROLE" {
+				return true
+			}
+		case "PRIVATE":
+			if next != "MODE" && next != "PROFILE" && next != "ACCOUNT" {
+				return true
+			}
+		case "PASSWORD", "TOKEN":
+			switch next {
+			case "", "KEY", "SECRET", "VALUE", "HASH", "CREDENTIAL":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// clientLookingPath: paths whose code ships to a browser —
+// components/, pages/, public/, app/ (excluding app/api), plus
+// React component files and plain src/ app code. Server/library
+// segments (server, lib, sdk, utils, api, backend, scripts, bin,
+// packages — SDK/monorepo library code) are not client-looking.
+func clientLookingPath(rel string) bool {
+	segs := strings.Split(strings.ToLower(rel), "/")
+	for i, seg := range segs {
+		switch seg {
+		case "components", "pages", "public":
+			return true
+		case "app":
+			if i+1 < len(segs) && segs[i+1] != "api" {
+				return true
+			}
+		}
+	}
+	for _, seg := range segs {
+		switch seg {
+		case "server", "lib", "sdk", "utils", "util", "api", "backend", "scripts", "bin", "packages":
+			return false
+		}
+	}
+	ext := strings.ToLower(filepath.Ext(rel))
+	if ext == ".tsx" || ext == ".jsx" {
+		return true
+	}
+	for _, seg := range segs {
+		if seg == "src" {
+			return true
+		}
+	}
+	return false
+}
+
+// checkPrivilegedKeyReference (SEC-008 calibration): a service-role
+// reference is critical only where it can reach a browser
+// (client-looking path, or a privileged NEXT_PUBLIC_ name). Test
+// paths and server/lib/sdk code legitimately reference the
+// service-role key — those are info, visible but not blocking.
+// Declaration files (*.d.ts) carry types, never values: excluded.
+func (s *scanner) checkPrivilegedKeyReference(rel, content, lower string) {
+	if strings.HasSuffix(strings.ToLower(rel), ".d.ts") {
+		return
+	}
+	ext := strings.ToLower(filepath.Ext(rel))
+	shippable := ext == ".js" || ext == ".ts" || ext == ".jsx" || ext == ".tsx" ||
+		ext == ".mjs" || ext == ".cjs" || ext == ".json" || ext == ".yml" ||
+		ext == ".yaml" || ext == ".toml" || isEnvFile(rel) || isEnvTemplateLike(rel)
+	if name, ok := privilegedNextPublicName(content); ok && shippable {
+		sev, title := finding.SeverityCritical, "Privileged key exposed via NEXT_PUBLIC_ variable"
+		if isDowngradeContext(rel) {
+			sev, title = finding.SeverityInfo, "Privileged NEXT_PUBLIC_ name in test/example context (downgraded, not blocking)"
+		}
+		s.addPath("PQH-SEC-008", sev, title, rel,
+			rel+" references "+name+", a privileged NEXT_PUBLIC_ variable, which ships to the browser",
+			"Anything NEXT_PUBLIC_ is public. Move privileged keys server-side (no public prefix) and rotate them.",
+			"Research: secrets in client bundle")
+		return // one SEC-008 per file; the NEXT_PUBLIC_ name is the sharper evidence
+	}
+	// Any JS/TS file can reference the key; classification below
+	// decides critical (client-looking) vs info (test/server/lib).
+	switch ext {
+	case ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs":
+	default:
+		return
+	}
+	if !(strings.Contains(lower, "service_role") || strings.Contains(lower, "service-role")) {
+		return
+	}
+	switch {
+	case isDowngradeContext(rel):
+		s.addPath("PQH-SEC-008", finding.SeverityInfo,
+			"Service-role key referenced in test/example context (downgraded, not blocking)", rel,
+			rel+" references a service-role key in test/example code (value not read)",
+			"No action required for test fixtures. Never let a real service-role key reach client code; provider-format keys block even in tests.",
+			"Research: vibe-coded RLS/authz failures (CVE-2025-48757 pattern)")
+	case clientLookingPath(rel):
+		s.addPath("PQH-SEC-008", finding.SeverityCritical,
+			"Service-role / privileged key referenced in client code", rel,
+			rel+" references a service-role key in client-shipped code (value not read)",
+			"Service-role keys bypass row-level security and must only exist on a server. Remove from client code, rotate the key, and use the anon key with RLS policies.",
+			"Research: vibe-coded RLS/authz failures (CVE-2025-48757 pattern)")
+	default:
+		s.addPath("PQH-SEC-008", finding.SeverityInfo,
+			"Service-role key referenced in server/library code (downgraded, not blocking)", rel,
+			rel+" references a service-role key outside client-looking paths (value not read); server/library code legitimately uses it",
+			"Verify this module is never bundled for the browser. If it can reach client code, move the key behind a server-only boundary and rotate it.",
+			"Research: vibe-coded RLS/authz failures (CVE-2025-48757 pattern)")
+	}
+}
+
 var (
 	supabaseImportRe = regexp.MustCompile(`(?m)(from\s+|require\(\s*|import\s*\(?\s*)["']@supabase/`)
 	supabaseDepRe    = regexp.MustCompile(`"@supabase/[^"]+"\s*:`)
 )
-
-// browserShippable (S11): JS/TS that can reach a browser — src/,
-// app/, pages/, components/, public/, static/, lib/, root files —
-// / excluding server-only directories.
-func browserShippable(rel string) bool {
-	ext := strings.ToLower(filepath.Ext(rel))
-	switch ext {
-	case ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs":
-	default:
-		return false
-	}
-	for _, seg := range strings.Split(rel, "/") {
-		switch seg {
-		case "server", "api", "backend", "scripts", "bin":
-			return false
-		}
-	}
-	return true
-}
 
 // supabaseActuallyUsed (SEC-007 calibration): real usage means a
 // @supabase/ dependency in a package.json, a @supabase/ import in

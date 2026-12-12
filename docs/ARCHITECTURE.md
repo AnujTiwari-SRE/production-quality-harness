@@ -1,6 +1,6 @@
 # Architecture — Production Quality Harness
 
-Status: v0.4.0 (foundation + calibration + 4-angle audit hardening + IaC checks + init/quiet/baseline). This document describes the design the foundation implements and the phases
+Status: v0.5.0 (foundation + calibration + 4-angle audit hardening + IaC checks + init/quiet/baseline + framework heuristics/bundle scan/audit-deps/probe + MCP server + feedback/stats + lite bundle + 17-repo calibration). This document describes the design the foundation implements and the phases
 in [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md) extend. Where a capability is designed but not yet
 built, it says so. Evidence and caveats behind the design are in
 [RESEARCH-SUMMARY.md](RESEARCH-SUMMARY.md); source mapping and licence notes are in

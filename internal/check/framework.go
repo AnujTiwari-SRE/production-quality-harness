@@ -31,15 +31,25 @@ import (
 
 var (
 	nextRouteRe = regexp.MustCompile(`(?m)^\s*export\s+(?:async\s+function|const|function)\s+(POST|PUT|PATCH|DELETE)\b`)
-	expressRe   = regexp.MustCompile(`\b(?:app|router|fastify|server)\.(post|put|patch|delete)\s*\(`)
+	expressRe   = regexp.MustCompile("\\b(?:app|router|fastify|server)\\.(post|put|patch|delete)\\s*\\(\\s*[\"'`]")
 	pyRouteRe   = regexp.MustCompile(`@(?:app|router|bp|blueprint|api)\.(post|put|patch|delete)\b`)
 	pyMethodsRe = regexp.MustCompile(`@(?:app|router|bp|blueprint|api)\.route\s*\([^)]*methods\s*=\s*\[([^\]]*)\]`)
 	pyMethodRe  = regexp.MustCompile(`(?i)["'](POST|PUT|PATCH|DELETE)["']`)
 
 	dbWriteRe = regexp.MustCompile(`(?i)(prisma\.\w+\.(create|update|upsert|delete|createMany|updateMany|deleteMany)\b|db\.(insert|update|delete|execute|query)\b|supabase\.from\([^)]*\)\s*\.\s*(insert|update|upsert|delete)\b|\.(insert|upsert|updateOne|updateMany|deleteOne|deleteMany|findOneAndUpdate|findOneAndDelete)\s*\(|\.save\s*\(|session\.(add|commit|delete|merge)\b|db\.session\.(add|commit|delete)\b|execute\s*\(\s*["'` + "`" + `]?\s*(INSERT|UPDATE|DELETE)\b|\b(INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b|Model\.(create|update|destroy)\b|\.create\s*\()`)
 
-	authGuardRe   = regexp.MustCompile(`(?i)(getServerSession|requireAuth|verifyToken|verifyJwt|verify_jwt|login_required|jwt_required|get_current_user|current_user|passport|authMiddleware|withAuth|checkAuth|isAuthenticated|ensureAuthenticated|requireLogin|authenticate|clerk|supabase\.auth\.getUser|auth\.getUser|decode_token|Depends\s*\([^)]*(user|auth|token)|\bauth\s*\()`)
-	sessionWordRe = regexp.MustCompile(`(?i)\bsession\b`)
+	// Recognized guards include wrapper HOFs (withWorkspace/
+	// withSession/withAuth…), request parsers that enforce auth
+	// options (parseRequest), session/user getters, and password/
+	// TOTP/token verification helpers — the shapes real apps
+	// (Dub, Umami) actually use. Bare verify* is not enough:
+	// verifyDomain/verifyFolderAccess are not auth guards.
+	authGuardRe = regexp.MustCompile(`(?i)(getServerSession|requireAuth|requireUser|verifyToken|verifyJwt|verify_jwt|verifyTotp|verifyBackupCode|verifyUnsubscribeToken|verifySession|verifyAuth|verifyUser|verifyPassword|verifyOtp|verifySignature|login_required|jwt_required|get_current_user|getCurrentUser|current_user|passport|authMiddleware|withAuth|withSession|withWorkspace|withAdmin|withPermission|withRole|withGuard|withProtected|withLogin|withApiKey|checkAuth|checkPassword|isAuthenticated|ensureAuthenticated|requireLogin|authenticate|clerk|supabase\.auth\.getUser|auth\.getUser|\bgetUser\s*\(|\bgetSession\s*\(|\bparseRequest\s*\(|decode_token|Depends\s*\([^)]*(user|auth|token)|\bauth\s*\()`)
+	// export const POST = withX(…) wrapper exports, where X names an
+	// auth/session/workspace/permission wrapper (withCors/withAxiom
+	// logging wrappers do not count).
+	wrapperExportRe = regexp.MustCompile(`(?m)^\s*export\s+const\s+(?:POST|PUT|PATCH|DELETE)\s*=\s*with\w*(?:Auth|Session|Workspace|User|Admin|Permission|Role|Guard|Protected|Login|ApiKey|Token)\w*\s*\(`)
+	sessionWordRe   = regexp.MustCompile(`(?i)\bsession\b`)
 
 	webhookBodyRe = regexp.MustCompile(`(?i)(req\.body|request\.body|await\s+req\.(text|json)\s*\(|request\.json|request\.data|request\.get_json|payload\s*=|event\s*=\s*json|json\.loads\s*\(\s*request|req\.rawBody|rawBody)`)
 	signatureRe   = regexp.MustCompile(`(?i)(constructEvent|validateWebhookSignature|validate_signature|verify_signature|verifyWebhook|verify_webhook|timingSafeEqual|compare_digest|hmac\.new|hmac\.verify|utility\.validate|webhooks\.construct)`)
@@ -82,7 +92,7 @@ func isNextRouteFile(rel string) bool {
 // (task spec) except DB-session usage (session.add/commit/...),
 // which is the write itself, not a guard.
 func hasAuthGuard(content string) bool {
-	if authGuardRe.MatchString(content) {
+	if authGuardRe.MatchString(content) || wrapperExportRe.MatchString(content) {
 		return true
 	}
 	for _, loc := range sessionWordRe.FindAllStringIndex(content, -1) {
@@ -102,6 +112,105 @@ func lineOf(content string, idx int) int {
 	return strings.Count(content[:idx], "\n") + 1
 }
 
+// stripComments removes //, /* */, and (for Python) # comments while
+// respecting string literals, so JSDoc examples in library internals
+// (Hono's src/request.ts documents app.post(...) in comments) and
+// commented-out guards/writes never count as routes, writes, or
+// signature verification.
+func stripComments(rel, content string) string {
+	py := strings.HasSuffix(strings.ToLower(rel), ".py")
+	var b strings.Builder
+	b.Grow(len(content))
+	i := 0
+	for i < len(content) {
+		c := content[i]
+		switch {
+		case c == '"' || c == '\'' || c == '`':
+			// Copy the string literal verbatim.
+			j := i + 1
+			for j < len(content) {
+				if content[j] == '\\' {
+					j += 2
+					continue
+				}
+				if content[j] == c {
+					j++
+					break
+				}
+				if content[j] == '\n' && c != '`' {
+					break
+				}
+				j++
+			}
+			if j > len(content) {
+				j = len(content)
+			}
+			b.WriteString(content[i:j])
+			i = j
+		case !py && c == '/' && i+1 < len(content) && content[i+1] == '/':
+			for i < len(content) && content[i] != '\n' {
+				i++
+			}
+		case !py && c == '/' && i+1 < len(content) && content[i+1] == '*':
+			i += 2
+			for i+1 < len(content) && !(content[i] == '*' && content[i+1] == '/') {
+				if content[i] == '\n' {
+					b.WriteByte('\n')
+				}
+				i++
+			}
+			i += 2
+			if i > len(content) {
+				i = len(content)
+			}
+		case py && c == '#':
+			for i < len(content) && content[i] != '\n' {
+				i++
+			}
+		default:
+			b.WriteByte(c)
+			i++
+		}
+	}
+	return b.String()
+}
+
+// routeIshPath: app/api, routes/, api/, controllers/, handlers/,
+// endpoints/, blueprints/, or a server/main/app/index/routes entry
+// file. Plain library internals (src/request.ts class methods) are
+// not routes even when their docs show registration examples.
+func routeIshPath(rel string) bool {
+	if isNextRouteFile(rel) {
+		return true
+	}
+	for _, seg := range pathSegmentsLower(rel) {
+		switch seg {
+		case "routes", "api", "controllers", "handlers", "endpoints", "blueprints":
+			return true
+		}
+	}
+	base := strings.ToLower(filepath.Base(rel))
+	name := strings.TrimSuffix(base, filepath.Ext(base))
+	switch name {
+	case "server", "main", "app", "index", "routes", "router", "handlers", "views", "api":
+		return true
+	}
+	return strings.Contains(name, "route")
+}
+
+// firstDBWrite finds the first database-write match, skipping
+// Object.create (library internals, not a DB write).
+func firstDBWrite(content string) []int {
+	for _, loc := range dbWriteRe.FindAllStringIndex(content, -1) {
+		start := loc[0] - len("Object")
+		if start >= 0 && content[start:loc[0]] == "Object" {
+			continue
+		}
+		return loc
+	}
+	return nil
+}
+
 // mutationRoute returns (method, byte index) of the first mutation
 // route declaration, or ("", -1).
 func mutationRoute(rel, content string) (string, int) {
@@ -109,6 +218,9 @@ func mutationRoute(rel, content string) (string, int) {
 		if m := nextRouteRe.FindStringSubmatchIndex(content); m != nil {
 			return content[m[2]:m[3]], m[0]
 		}
+	}
+	if !routeIshPath(rel) {
+		return "", -1
 	}
 	if m := expressRe.FindStringSubmatchIndex(content); m != nil {
 		return strings.ToUpper(content[m[2]:m[3]]), m[0]
@@ -134,6 +246,7 @@ func (s *scanner) checkFrameworkRoutes() {
 		if !ok {
 			continue // unreadable already UNKNOWN via secret scan
 		}
+		content = stripComments(f.rel, content)
 		lower := strings.ToLower(content)
 		s.checkWebhookSignature(f.rel, content, lower)
 		if publicByDesignPath(f.rel) {
@@ -143,7 +256,7 @@ func (s *scanner) checkFrameworkRoutes() {
 		if method == "" {
 			continue
 		}
-		write := dbWriteRe.FindStringIndex(content)
+		write := firstDBWrite(content)
 		if write == nil {
 			continue
 		}
@@ -160,13 +273,22 @@ func (s *scanner) checkFrameworkRoutes() {
 	}
 }
 
+// checkWebhookSignature (SEC-010 calibration): only payment
+// webhooks, only in route-handler entry files. The path/name must
+// name a payment provider/flow (stripe, razorpay, payment,
+// checkout, billing, paddle, lemon…); lib/ helpers, scripts/, and
+// process/transform helper modules are not handlers, and
+// non-payment webhooks (hubspot, plain callbacks) are out of scope.
 func (s *scanner) checkWebhookSignature(rel, content, lower string) {
-	isWebhook := strings.Contains(strings.ToLower(rel), "webhook") || strings.Contains(lower, "webhook")
-	haystack := lower + " " + strings.ToLower(rel)
-	payment := strings.Contains(haystack, "stripe") || strings.Contains(haystack, "razorpay") ||
-		strings.Contains(haystack, "payment") || strings.Contains(haystack, "billing") ||
-		strings.Contains(haystack, "checkout")
-	if !isWebhook || !payment {
+	lowerRel := strings.ToLower(rel)
+	payment := false
+	for _, marker := range []string{"stripe", "razorpay", "payment", "checkout", "billing", "paddle", "lemon"} {
+		if strings.Contains(lowerRel, marker) {
+			payment = true
+		}
+	}
+	isWebhook := strings.Contains(lowerRel, "webhook") || strings.Contains(lower, "webhook")
+	if !isWebhook || !payment || !isWebhookHandlerEntry(rel, content) {
 		return
 	}
 	body := webhookBodyRe.FindStringIndex(content)
@@ -186,4 +308,30 @@ func (s *scanner) checkWebhookSignature(rel, content, lower string) {
 			rel, lineOf(content, body[0])),
 		"Verify the provider signature over the raw body before trusting any field (Stripe constructEvent, Razorpay validateWebhookSignature, or HMAC with timingSafeEqual/compare_digest), and reject on mismatch.",
 		"Stripe/Razorpay webhook documentation (paraphrased): verify signatures before processing events; OWASP: webhook authenticity")
+}
+
+// isWebhookHandlerEntry: a Next.js route.* handler, an
+// Express/Fastify/Python route registration, or a webhook-named
+// module exporting a handler. Helper modules that a handler calls
+// (checkout-session-completed.ts, transform.ts) are not entries —
+// signature verification belongs in, and is checked in, the entry.
+func isWebhookHandlerEntry(rel, content string) bool {
+	for _, seg := range pathSegmentsLower(rel) {
+		if seg == "lib" || seg == "scripts" || seg == "script" {
+			return false
+		}
+	}
+	base := strings.ToLower(filepath.Base(rel))
+	if strings.HasPrefix(base, "route.") {
+		return true
+	}
+	if expressRe.MatchString(content) || pyRouteRe.MatchString(content) || pyMethodsRe.MatchString(content) {
+		return true
+	}
+	if strings.Contains(base, "webhook") &&
+		(regexp.MustCompile(`(?m)^\s*export\s+(?:async\s+function|const|function|default)\s+(?:POST|handler|default)\b`).MatchString(content) ||
+			strings.Contains(content, "exports.handler")) {
+		return true
+	}
+	return false
 }
