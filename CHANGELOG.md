@@ -4,6 +4,17 @@ All notable changes to production-quality-harness are recorded here.
 Format follows Keep a Changelog; versions follow SemVer once releases
 begin.
 
+## [Unreleased]
+
+- Root README rewritten in detail for public repositories: how
+  production quality is measured and against which published references
+  (domain-by-domain mapping to Google SRE/SWE, Microsoft SDL/SFI, Meta,
+  Amazon ORR, Netflix Kayenta practices, with licence notes), conveyor
+  model, trust rules, host self-improvement/self-healing, five-angle
+  verification, install/usage with real engine output, check catalogue,
+  evidence, honest status, and roadmap. Licence remains undecided; no
+  LICENSE file yet.
+
 ## [0.1.0] — foundation
 
 First foundation release. What exists:
