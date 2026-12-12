@@ -1,7 +1,10 @@
 package check
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +51,11 @@ var seededCoverage = map[string]map[string]string{
 	"PQH-IAC-013":    {"docker-compose.yml": "services:\n  app:\n    image: app:1.2.3\n    privileged: true\n    restart: unless-stopped\n"},
 	"PQH-IAC-014":    {"docker-compose.yml": "services:\n  db:\n    image: postgres:16\n    ports:\n      - \"5432:5432\"\n    restart: unless-stopped\n"},
 	"PQH-IAC-015":    {"docker-compose.yml": "services:\n  app:\n    image: app:latest\n    restart: unless-stopped\n"},
+	"PQH-SEC-009":    {"app/api/items/route.ts": "export async function POST(req) {\n  await prisma.item.create({ data: {} });\n}\n"},
+	"PQH-SEC-010":    {"app/api/stripe/webhook/route.ts": "export async function POST(req) {\n  const event = await req.json();\n}\n"},
+	"PQH-SEC-011":    {"dist/index.js": "var e={NEXT_PUBLIC_API_SECRET:\"xK9mQ2vR8zLp4wN7sTd3\"};\n"},
+	"PQH-SEC-012":    {},                                                                                                         // live probe: special-cased below (httptest)
+	"PQH-REL-007":    {"package-lock.json": "{\"lockfileVersion\":3,\"packages\":{\"node_modules/x\":{\"version\":\"1.0.0\"}}}"}, // audit: special-cased below (httptest OSV)
 	"PQH-SCAN-001":   {"src/app.js": "const x=1;\x00\n"},
 }
 
@@ -75,6 +83,42 @@ func TestSeededCoverageEveryMediumPlusCheck(t *testing.T) {
 			}
 			if c.ID == "PQH-COR-003" {
 				os.Remove(filepath.Join(dir, "main_test.go"))
+			}
+			if c.ID == "PQH-SEC-012" {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					w.WriteHeader(500)
+				}))
+				defer srv.Close()
+				res, err := Probe(ProbeOptions{URL: srv.URL, Profile: finding.ProfilePaid})
+				if err != nil {
+					t.Fatal(err)
+				}
+				found := false
+				for _, f := range res.Findings {
+					if f.ID == c.ID {
+						found = true
+					}
+				}
+				if !found {
+					t.Errorf("seeded %s did not fire via probe; %+v", c.ID, res.Findings)
+				}
+				return
+			}
+			if c.ID == "PQH-REL-007" {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{
+						{"vulns": []map[string]any{{"id": "GHSA-seeded", "database_specific": map[string]any{"severity": "HIGH"}}}},
+					}})
+				}))
+				defer srv.Close()
+				r, err := RunWithOptions(dir, finding.ProfilePaid, Options{AuditDeps: true, OSVEndpoint: srv.URL})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !findingIDs(r)[c.ID] {
+					t.Errorf("seeded %s did not fire via audit; %+v", c.ID, r.Findings)
+				}
+				return
 			}
 			r, err := Run(dir, finding.ProfilePaid)
 			if err != nil {

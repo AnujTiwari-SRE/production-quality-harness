@@ -32,7 +32,7 @@ var ToolVersion = "0.4.0"
 // changes, so a PASS cannot silently change meaning. The hash proves
 // which catalogue+logic version ran; it does not prove the binary
 // was built from unmodified source.
-const LogicVersion = "4"
+const LogicVersion = "5"
 
 // Config is the optional project config at .pqh/config.json.
 type Config struct {
@@ -121,6 +121,11 @@ func Catalogue() []CheckInfo {
 		{"PQH-IAC-014", "security-privacy", h, "Compose host network / public admin-db port / dangerous capability"},
 		{"PQH-IAC-015", "reliability-ops", m, "Compose image floats on :latest"},
 		{"PQH-IAC-016", "reliability-ops", l, "Compose services have no restart policy"},
+		{"PQH-SEC-009", "security-privacy", m, "Heuristic: mutation route writes to DB, no auth guard recognized"},
+		{"PQH-SEC-010", "security-privacy", h, "Heuristic: payment webhook without signature verification"},
+		{"PQH-SEC-011", "security-privacy", c, "Sensitive secret in public client env var (bundle/source)"},
+		{"PQH-SEC-012", "security-privacy", c, "Live probe: staging health/headers/Supabase RLS verified"},
+		{"PQH-REL-007", "reliability-ops", c, "Dependency has known vulnerabilities (OSV, opt-in --audit-deps)"},
 		{"PQH-SCAN-001", "reliability-ops", h, "Part of the tree could not be scanned (UNKNOWN)"},
 	}
 }
@@ -142,11 +147,11 @@ func CatalogueHash() string {
 // provider-pattern scan even though assignments there are noise.
 var skipDirs = map[string]bool{
 	".git": true, "node_modules": true, "vendor": true,
-	".next": true, "coverage": true, "__pycache__": true,
+	"coverage": true, "__pycache__": true,
 	".venv": true, "target": true,
 }
 
-var providerScanDirs = map[string]bool{"dist": true, "build": true, "testdata": true}
+var providerScanDirs = map[string]bool{"dist": true, "build": true, "testdata": true, ".next": true}
 
 var catalogueByID = func() map[string]CheckInfo {
 	m := map[string]CheckInfo{}
@@ -293,6 +298,10 @@ func RunWithOptions(root string, profile finding.Profile, opts Options) (*findin
 	s.checkTodoDensity()
 	s.checkSupabaseHints()
 	s.checkIaC()
+	s.checkFrameworkRoutes()
+	if opts.AuditDeps {
+		s.checkAuditDeps(opts)
+	}
 	if len(s.files) == 0 && len(s.providerFiles) == 0 {
 		s.unknowns = append(s.unknowns, finding.Unknown{
 			CheckID: "PQH-SCAN-001",
@@ -456,6 +465,7 @@ func loadConfig(root string) (Config, error) {
 
 var unsuppressableAtPaid = map[string]bool{
 	"PQH-SEC-001": true, "PQH-SEC-002": true, "PQH-SEC-008": true,
+	"PQH-SEC-010": true, "PQH-SEC-011": true, "PQH-SEC-012": true,
 }
 
 const maxSuppressionDays = 90

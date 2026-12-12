@@ -32,6 +32,8 @@ func run(args []string) int {
 	switch args[0] {
 	case "check":
 		return runCheck(args[1:])
+	case "probe":
+		return runProbe(args[1:])
 	case "init":
 		return runInit(args[1:])
 	case "catalogue", "hosts", "version", "--version", "-v":
@@ -63,8 +65,10 @@ func usage(w *os.File) {
 
 Usage:
   pqh check <path> [--profile prototype|public|paid] [--json] [--quiet]
-                   [--baseline[=<path>]] [--write-baseline]
+                   [--baseline[=<path>]] [--write-baseline] [--audit-deps]
   pqh check -- <path-starting-with-dash>
+  pqh probe --url <staging-url> [--supabase-url <url> --anon-key <key>]
+            [--profile prototype|public|paid] [--json]
   pqh init [path]
   pqh catalogue
   pqh hosts
@@ -109,6 +113,8 @@ func runCheck(args []string) int {
 			quiet = true
 		case args[i] == "--write-baseline":
 			opts.WriteBaseline = true
+		case args[i] == "--audit-deps":
+			opts.AuditDeps = true
 		case args[i] == "--baseline":
 			// Optional value: consume the next arg only if it is
 			// not a flag and a path was already given, so
@@ -244,6 +250,101 @@ func printReport(w io.Writer, r *finding.Report, quiet bool) {
 			}
 		}
 	}
+}
+
+func runProbe(args []string) int {
+	opts := check.ProbeOptions{}
+	asJSON := false
+	for i := 0; i < len(args); i++ {
+		next := func(flag string) (string, bool) {
+			if i+1 >= len(args) {
+				fmt.Fprintf(os.Stderr, "pqh: %s requires a value\n", flag)
+				return "", false
+			}
+			i++
+			return args[i], true
+		}
+		var v string
+		var ok bool
+		switch {
+		case args[i] == "--url":
+			if v, ok = next("--url"); !ok {
+				return 2
+			}
+			opts.URL = v
+		case strings.HasPrefix(args[i], "--url="):
+			opts.URL = strings.TrimPrefix(args[i], "--url=")
+		case args[i] == "--supabase-url":
+			if v, ok = next("--supabase-url"); !ok {
+				return 2
+			}
+			opts.SupabaseURL = v
+		case strings.HasPrefix(args[i], "--supabase-url="):
+			opts.SupabaseURL = strings.TrimPrefix(args[i], "--supabase-url=")
+		case args[i] == "--anon-key":
+			if v, ok = next("--anon-key"); !ok {
+				return 2
+			}
+			opts.AnonKey = v
+		case strings.HasPrefix(args[i], "--anon-key="):
+			opts.AnonKey = strings.TrimPrefix(args[i], "--anon-key=")
+		case args[i] == "--profile":
+			if v, ok = next("--profile"); !ok {
+				return 2
+			}
+			p, err := finding.ParseProfile(v)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "pqh:", err)
+				return 2
+			}
+			opts.Profile = p
+		case strings.HasPrefix(args[i], "--profile="):
+			p, err := finding.ParseProfile(strings.TrimPrefix(args[i], "--profile="))
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "pqh:", err)
+				return 2
+			}
+			opts.Profile = p
+		case args[i] == "--json":
+			asJSON = true
+		default:
+			fmt.Fprintf(os.Stderr, "pqh: unknown probe argument %q\n", args[i])
+			return 2
+		}
+	}
+	result, err := check.Probe(opts)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "pqh:", err)
+		return 2
+	}
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(result); err != nil {
+			fmt.Fprintln(os.Stderr, "pqh:", err)
+			return 2
+		}
+		return result.Verdict.ExitCode()
+	}
+	fmt.Printf("Production probe: %s  (profile: %s, score: %d/100, target: %s)\n",
+		result.Verdict, result.Profile, result.Score, result.Target)
+	fmt.Printf("Gate version %s, catalogue %s, unknowns: %d\n", result.ToolVersion, result.CatalogueHash, len(result.Unknowns))
+	for _, n := range result.Notes {
+		fmt.Println("  note:", n)
+	}
+	for _, u := range result.Unknowns {
+		fmt.Printf("  UNKNOWN %s: %s\n", u.CheckID, u.Reason)
+	}
+	for _, f := range result.Findings {
+		fmt.Printf("\n  %-8s %s %s\n", strings.ToUpper(string(f.Severity)), f.ID, f.Title)
+		fmt.Printf("           evidence: %s\n", f.Evidence)
+		fmt.Printf("           fix: %s\n", f.Remediation)
+		fmt.Printf("           source: %s\n", f.Source)
+	}
+	if len(result.Findings) == 0 && len(result.Unknowns) == 0 {
+		fmt.Println("No probe findings. Live checks passed; static gate and five-angle verification still apply.")
+	}
+	return result.Verdict.ExitCode()
 }
 
 func runInit(args []string) int {

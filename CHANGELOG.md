@@ -6,6 +6,38 @@ begin.
 
 ## [Unreleased]
 
+Phase 1 of the v0.5.0 upgrade (version stays 0.4.0 until Phase 5;
+catalogue 41 → 46 checks, logic version 5, catalogue hash
+`78e28e0809e55a02`):
+
+- **Framework heuristics (warn-first, labelled)**: `PQH-SEC-009`
+  mutation routes (Next.js `app/api/**/route.*`, Express/Fastify,
+  FastAPI/Flask) performing DB writes with no auth guard recognized
+  in the file (medium max until calibrated; webhook/health/public/
+  auth-callback paths excluded); `PQH-SEC-010` payment webhook
+  handlers parsing bodies without signature verification (high).
+- **Bundle secret scan**: `dist/`, `build/`, and `.next/` are
+  provider-scanned (`.next/` no longer skipped) plus `PQH-SEC-011`
+  sensitive `NEXT_PUBLIC_*`/`VITE_*`/`REACT_APP_*` assignments
+  (SERVICE_ROLE/SECRET/PRIVATE/TOKEN names, real-looking values) in
+  bundles and source; anon/publishable keys exempt; values redacted;
+  critical secret/auth checks (now incl. SEC-010/011/012) never
+  suppress or baseline at paid.
+- **Opt-in `--audit-deps`**: parses `package-lock.json`, `go.mod`,
+  `requirements.txt` (pinned `==`) and queries OSV.dev querybatch
+  (10s timeout, batched); `PQH-REL-007` per vulnerable package
+  (high cap, critical only on parseable CVSS ≥ 9);
+  offline/unreachable/rate-limited/unparseable = UNKNOWN, never a
+  silent pass. Zero network without the flag.
+- **`pqh probe`**: staging health status/latency, missing security
+  headers, and Supabase anon-key table reads upgrading the
+  `PQH-SEC-007` RLS hint to verified `PQH-SEC-012` evidence (rows
+  readable = critical; key and row content never printed;
+  unreachable = UNKNOWN).
+- Seeded-fault tests for every new rule (httptest for OSV/probe, no
+  real network in tests); `testdata/framework-bad` FAILs with
+  SEC-009/010/011, `testdata/framework-good` PASSes clean at paid.
+
 ## [0.4.0] — IaC gate, habit + convenience fixes
 
 Founder-panel driven: ships-fast users forget the gate, scanner

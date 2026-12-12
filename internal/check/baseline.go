@@ -26,12 +26,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/AnujTiwari-SRE/production-quality-harness/internal/finding"
 )
@@ -46,6 +48,16 @@ type Options struct {
 	// WriteBaseline records current findings to the baseline file
 	// (BaselinePath or the default) and applies it this run.
 	WriteBaseline bool
+	// AuditDeps enables the opt-in OSV dependency CVE audit
+	// (--audit-deps). Off by default: pqh check makes zero network
+	// calls without it.
+	AuditDeps bool
+	// OSVEndpoint overrides the OSV querybatch URL (tests).
+	OSVEndpoint string
+	// AuditTimeout bounds the OSV query (default 10s).
+	AuditTimeout time.Duration
+	// HTTPClient injects a client for the audit (tests).
+	HTTPClient *http.Client
 }
 
 // BaselineEntry is one recorded pre-existing finding.

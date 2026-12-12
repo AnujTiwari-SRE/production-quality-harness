@@ -383,8 +383,9 @@ help` prints the same list.
 
 | Command | What it does |
 |---|---|
-| `pqh check <path> [--profile prototype\|public\|paid] [--json] [--quiet] [--baseline[=<path>]] [--write-baseline] [--no-baseline]` | Run the deterministic gate on a tree (path defaults to `.`, profile defaults to `public`; `.pqh/config.json` may only raise strictness, never lower it — CI should pass `--profile` explicitly). `--profile=<name>` also works. `--quiet` shows only blocking findings plus a hidden-count summary (JSON and verdict unchanged). `--write-baseline` records current findings in `.pqh/baseline.json` (line-content hashes, never secret values); later runs auto-detect it and block only on **new** findings — the ratchet for existing projects. Baselined findings stay listed and counted, cap the score at 94, baselined critical/high prevents a clean PASS, and critical secret/auth checks never baseline away at `paid`. Baseline is a ratchet, not forgiveness. |
+| `pqh check <path> [--profile prototype\|public\|paid] [--json] [--quiet] [--baseline[=<path>]] [--write-baseline] [--no-baseline] [--audit-deps]` | Run the deterministic gate on a tree (path defaults to `.`, profile defaults to `public`; `.pqh/config.json` may only raise strictness, never lower it — CI should pass `--profile` explicitly). `--profile=<name>` also works. `--quiet` shows only blocking findings plus a hidden-count summary (JSON and verdict unchanged). `--write-baseline` records current findings in `.pqh/baseline.json` (line-content hashes, never secret values); later runs auto-detect it and block only on **new** findings — the ratchet for existing projects. Baselined findings stay listed and counted, cap the score at 94, baselined critical/high prevents a clean PASS, and critical secret/auth checks never baseline away at `paid`. Baseline is a ratchet, not forgiveness. `--audit-deps` is the only network path in `check`: it queries OSV.dev for known CVEs in `package-lock.json`/`go.mod`/`requirements.txt` (off by default; offline/unreachable/rate-limited is UNKNOWN, never a silent pass). |
 | `pqh init [path]` | Wire the gate into the path you already take: writes `.github/workflows/production-gate.yml` (SHA-pinned actions, fails only on FAIL), `.git/hooks/pre-push` (blocks only on FAIL, never on PASS WITH FIXES; no-op if `pqh` is not installed), and `.pqh/config.json`. Never overwrites existing files — reports them skipped. Idempotent. |
+| `pqh probe --url <staging-url> [--supabase-url <url> --anon-key <key>] [--profile …] [--json]` | Live staging probe: health status/latency, missing security headers, and — with a Supabase anon key — unauthenticated table reads, upgrading the `PQH-SEC-007` RLS hint to verified evidence (`PQH-SEC-012`). The key is never printed; unreachable targets are UNKNOWN. |
 | `pqh catalogue` | List every check with domain and severity, plus the gate version and catalogue hash stamped on verdicts. |
 | `pqh hosts` | Supported hosts (CLI agents, desktop, browser) and where skills install for each. |
 | `pqh version` (also `--version`, `-v`) | Print tool and findings-schema versions. |
@@ -406,6 +407,8 @@ suppressions](#profiles-verdicts-exit-codes-suppressions).
 ./pqh check /path/to/your/app --quiet         # blocking findings only
 ./pqh init /path/to/your/app                  # CI + pre-push hook wiring
 ./pqh check /path/to/your/app --write-baseline  # ratchet legacy findings
+./pqh check /path/to/your/app --audit-deps      # opt-in OSV CVE audit (network)
+./pqh probe --url https://staging.example.com   # live health/headers probe
 ./pqh hosts                                   # supported hosts + install targets
 ./pqh catalogue                               # every check, severity, gate hash
 ```
@@ -414,8 +417,8 @@ Real output on this repository itself, at the strictest profile:
 
 ```text
 $ ./pqh check . --profile paid
-Production gate: PASS  (profile: paid, score: 100/100, 111 files scanned)
-Gate version 0.4.0, catalogue dcbeb2a9a4ddfb5a, suppressions: 0, unknowns: 0
+Production gate: PASS  (profile: paid, score: 100/100, 126 files scanned)
+Gate version 0.4.0, catalogue 78e28e0809e55a02, suppressions: 0, unknowns: 0
 
 [security-privacy]
   INFO     PQH-SEC-001 Credential assignment in test/fixture context (downgraded, not blocking)
@@ -432,7 +435,7 @@ source):
 ```text
 $ ./pqh check testdata/badapp --profile public
 Production gate: FAIL  (profile: public, score: 39/100, 2 files scanned)
-Gate version 0.4.0, catalogue dcbeb2a9a4ddfb5a, suppressions: 0, unknowns: 0
+Gate version 0.4.0, catalogue 78e28e0809e55a02, suppressions: 0, unknowns: 0
 
 [security-privacy]
   CRITICAL PQH-SEC-001 Possible committed secret (hardcoded credential assignment)
@@ -455,7 +458,7 @@ And the known-good fixture:
 ```text
 $ ./pqh check testdata/goodapp --profile paid
 Production gate: PASS  (profile: paid, score: 100/100, 8 files scanned)
-Gate version 0.4.0, catalogue dcbeb2a9a4ddfb5a, suppressions: 0, unknowns: 0
+Gate version 0.4.0, catalogue 78e28e0809e55a02, suppressions: 0, unknowns: 0
 No findings. Deterministic checks passed; run the five-angle verification before shipping.
 ```
 
@@ -615,8 +618,8 @@ PASS WITH FIXES. Unknown config fields are rejected.
 
 ## Check catalogue (v0)
 
-41 deterministic checks in gate 0.4.0 (catalogue hash
-`dcbeb2a9a4ddfb5a`, which also covers a detection-logic version — bumped whenever detection behaviour changes, so a PASS cannot silently change meaning; the hash proves which catalogue+logic ran, not that the binary is unmodified). Catalogue severities are ceilings: calibration may emit below them (info in test context), never above. Run `./pqh catalogue` for the live list — it is the
+46 deterministic checks in gate 0.4.0 (Phase 1 of the v0.5.0 upgrade; version bumps at Phase 5) (catalogue hash
+`78e28e0809e55a02`, which also covers a detection-logic version — bumped whenever detection behaviour changes, so a PASS cannot silently change meaning; the hash proves which catalogue+logic ran, not that the binary is unmodified). Catalogue severities are ceilings: calibration may emit below them (info in test context), never above. Run `./pqh catalogue` for the live list — it is the
 source of truth, and any change to it changes the hash stamped on every
 verdict.
 
@@ -629,7 +632,19 @@ not cover `.env` files (high) · `PQH-SEC-006` Dockerfile never drops root
 labelled hint, not proof, because a static scan cannot see dashboard
 state (high) · `PQH-SEC-008` service-role/privileged key referenced in
 client code, including via public env vars that ship to the browser
-(critical).
+(critical) · `PQH-SEC-009` heuristic: mutation route (Next.js
+`app/api`, Express/Fastify, FastAPI/Flask) writes to the DB with no
+auth guard recognized in the file — warn-first, labelled heuristic,
+medium max until calibrated; webhook/health/public/auth-callback
+paths excluded · `PQH-SEC-010` heuristic: payment webhook handler
+parses the body without signature verification (high) ·
+`PQH-SEC-011` sensitive secret assigned to a public client env var
+(`NEXT_PUBLIC_*`/`VITE_*`/`REACT_APP_*` with SERVICE_ROLE/SECRET/
+PRIVATE/TOKEN in the name) in source or built bundles
+(`dist/`/`build/`/`.next/` provider-scanned; anon/publishable keys
+exempt; critical, redacted) · `PQH-SEC-012` live probe findings
+(staging health/headers; Supabase table readable with the anon key
+is critical verified RLS evidence).
 
 **Correctness & data** — `PQH-COR-001` `package.json` does not parse
 (critical) · `PQH-COR-002` test script is the npm placeholder (high) ·
@@ -639,13 +654,16 @@ client code, including via public env vars that ship to the browser
 `PQH-REL-002` unpinned dependency version (medium) · `PQH-REL-003`
 `go.mod` has no go version directive (low) · `PQH-REL-004` no CI
 configuration (medium) · `PQH-REL-005` Dockerfile has no HEALTHCHECK
-(low) · `PQH-REL-006` base image floats on `:latest` (medium).
+(low) · `PQH-REL-006` base image floats on `:latest` (medium) ·
+`PQH-REL-007` dependency has known vulnerabilities per OSV.dev —
+opt-in via `--audit-deps` only (high; critical only on parseable
+CVSS ≥ 9; audit failure is UNKNOWN).
 
 **Architecture & code quality** — `PQH-ARC-001` README nearly empty (low)
 · `PQH-ARC-002` no README (medium) · `PQH-ARC-003` `.gitignore` does not
 cover `node_modules` (medium) · `PQH-ARC-004` high TODO/FIXME density
 (info) · `PQH-CONFIG-001` project config unreadable (medium) ·
-`PQH-CONFIG-002` suppression invalid or expired (medium) · `PQH-SCAN-001` part of the tree could not be scanned — binary text-like file, symlink, non-regular or unreadable file (UNKNOWN; blocks at paid). Skipped directories (`.git`, `node_modules`, …) are listed in every report; `dist/`, `build/`, and nested `testdata/` still get a provider-pattern scan; known-safe binary assets are counted as unscanned. Git history is out of scope: the scan covers the working tree only, so a secret committed and later removed still needs rotation (see SECURITY.md).
+`PQH-CONFIG-002` suppression invalid or expired (medium) · `PQH-SCAN-001` part of the tree could not be scanned — binary text-like file, symlink, non-regular or unreadable file (UNKNOWN; blocks at paid). Skipped directories (`.git`, `node_modules`, …) are listed in every report; `dist/`, `build/`, `.next/`, and nested `testdata/` still get a provider-pattern + public-env bundle scan; known-safe binary assets are counted as unscanned. Git history is out of scope: the scan covers the working tree only, so a secret committed and later removed still needs rotation (see SECURITY.md).
 
 **Performance & cost** — `PQH-PERF-001` very large file in the tree
 (medium).
@@ -673,10 +691,11 @@ References: CIS Benchmarks and vendor docs, paraphrased. Fixtures:
 `testdata/iac-bad` must FAIL with these IDs; `testdata/iac-good`
 must PASS clean at paid.
 
-This v0 catalogue is generic plus JS/TS-aware and deliberately shallow
-compared to the roadmap. Deep checks — live RLS/authz probing against
-staging, authz matrix tests, bundle secret scanning, migration lint,
-dependency vulnerability scanning, perf budgets — are phased in
+This catalogue is generic plus JS/TS/Python-framework-aware and
+deliberately shallow compared to the roadmap. Phase 1 of the v0.5.0
+upgrade landed framework heuristics (warn-first), bundle secret
+scanning, the opt-in OSV audit, and the live probe; authz matrix
+tests, migration lint, and perf budgets remain phased in
 [docs/IMPLEMENTATION-PLAN.md](docs/IMPLEMENTATION-PLAN.md), warn-first,
 earning blocking status with measured precision.
 
@@ -707,7 +726,7 @@ What backs the claims above, and what does not:
   (it does, 100/100 at paid). These are release blockers for this repo
   itself.
 - **Self-gate.** This repository passes its own gate at the strictest
-  profile: PASS, 100/100, 111 files scanned, 0 suppressions, 0 unknowns, 2 info findings on our own tests
+  profile: PASS, 100/100, 126 files scanned, 0 suppressions, 0 unknowns, 2 info findings on our own tests
   (output above, reproducible with `./pqh check . --profile paid`).
 - **A real false positive, found and fixed.** During the self-gate, the
   public-env secret check fired on the engine's own detection strings in
@@ -763,7 +782,7 @@ What backs the claims above, and what does not:
 
 ## Honest status and limitations
 
-**Built and tested (v0.4.0):** deterministic engine with 41 checks (incl. 16 IaC), `pqh init`, `--quiet`, baseline ratchet,
+**Built and tested (v0.4.0):** deterministic engine with 46 checks (incl. 16 IaC, framework heuristics, bundle scan), `pqh init`, `pqh probe`, opt-in `--audit-deps` OSV audit, `--quiet`, baseline ratchet,
 profiles, verdicts, suppressions, UNKNOWN semantics, JSON findings
 contract v1.0 with gate-version/catalogue-hash stamps; eight skills
 (orchestrator, five-angle verifier, five domain skills, host-adaptation);
@@ -837,7 +856,7 @@ Start here depending on what you want:
 
 | Phase | Scope | Exit evidence |
 |---|---|---|
-| **v0 — Foundation** (this release) | Engine, 41 checks, 8 skills, installers, browser pack, MCP examples, templates, CI, docs | badapp FAILs, goodapp PASSes, self-gate PASS, seeded-fault tests green |
+| **v0 — Foundation** (this release) | Engine, 46 checks, 8 skills, installers, browser pack, MCP examples, templates, CI, docs | badapp FAILs, goodapp PASSes, self-gate PASS, seeded-fault tests green |
 | **v1 — JS/TS + Supabase depth** | RLS/policy inspection, unauthenticated and low-privilege probes against user-named staging, authz matrix test generation, bundle secret scanning, route auth inventory, env separation | Seeded fixtures for each observed failure class FAIL with reproductions; known-good fixture PASSes; false-positive rate measured before new checks block |
 | **v2 — Backend & database depth** | API authn/authz and validation checks, IDOR patterns, migration expand-contract lint, backup/restore-drill checks, dependency vuln/licence scanning, high-confidence SAST, perf budgets, spend caps | Every domain has a blocking check at paid with a seeded-fault fixture |
 | **v3 — MCP server & desktop tier** | Engine exposed over MCP with scoped permissions, known-answer self-test on startup, five-angle orchestration per host capability | Identical verdicts to CLI on the same tree in at least two desktop hosts |

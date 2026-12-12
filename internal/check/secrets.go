@@ -61,6 +61,7 @@ var (
 	kebabNameRe        = regexp.MustCompile(`^[a-z]+(-[a-z]+)+$`)
 	lettersOnlyRe      = regexp.MustCompile(`^[A-Za-z]+$`)
 	identValueRe       = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
+	publicEnvAssignRe  = regexp.MustCompile("(?i)\\b((?:NEXT_PUBLIC|VITE|REACT_APP)_[A-Za-z0-9_]*)\\s*[:=]\\s*[\"'`]([^\"'`\\s]{8,})[\"'`]")
 	passwordWordRe     = regexp.MustCompile(`^(password|passwd|secret|letmein)[0-9!@#$%^&*._-]*$`)
 )
 
@@ -77,6 +78,7 @@ var secretKeywords = []string{
 	"api_key", "apikey", "api-key", "secret", "password", "passwd",
 	"token", "private_key", "private-key", "credential", "dsn",
 	"connection_string", "connection-string",
+	"next_public_", "vite_", "react_app_", "service_role",
 }
 
 func lineMayContainSecret(lower string) bool {
@@ -200,6 +202,35 @@ func (s *scanner) scanLineForSecrets(rel string, lines []string, i int, line, lo
 				fmt.Sprintf("%s:%d embeds a password in a %s URL (value redacted)", rel, i+1, m[1]),
 				"Remove the credential from the URL, rotate it, and build the URL from environment variables at runtime.",
 				"Microsoft SDL / Engineering Playbook: credential scanning")
+			return
+		}
+	}
+	// Sensitive public client env vars (SEC-011): NEXT_PUBLIC_/
+	// VITE_/REACT_APP_ values ship to every browser, in source and
+	// in built bundles (dist/build/.next provider scan). A secret-
+	// named one with a real-looking value is a leaked credential,
+	// not public-by-design. Anon/publishable keys are exempt.
+	if m := publicEnvAssignRe.FindStringSubmatch(line); m != nil {
+		name, value := m[1], m[2]
+		upper := strings.ToUpper(name)
+		sensitive := false
+		for _, marker := range []string{"SERVICE_ROLE", "SECRET", "PRIVATE", "TOKEN", "PASSWORD", "API_KEY"} {
+			if strings.Contains(upper, marker) {
+				sensitive = true
+			}
+		}
+		exempt := strings.Contains(upper, "ANON") || strings.Contains(upper, "PUBLISHABLE") ||
+			strings.HasPrefix(value, "pk_live_") || strings.HasPrefix(value, "pk_test_")
+		if sensitive && !exempt && len(value) >= 12 && !dummyValue(value) &&
+			!placeholderValueRe.MatchString(value) && !strings.Contains(value, "${") {
+			sev, title := finding.SeverityCritical, "Sensitive secret in public client env var"
+			if isTestContext(rel) {
+				sev, title = finding.SeverityInfo, "Sensitive public env var in test/fixture context (downgraded, not blocking)"
+			}
+			s.addPath("PQH-SEC-011", sev, title, rel,
+				fmt.Sprintf("%s:%d assigns a real-looking value to %s (value redacted); public-prefixed env vars are inlined into the client bundle", rel, i+1, name),
+				"Remove the secret from the public env var, rotate it (it shipped to browsers), and keep it server-only without the public prefix.",
+				"Next.js/Vite env documentation (paraphrased): public-prefixed vars are exposed to the browser; OWASP secrets management")
 			return
 		}
 	}
