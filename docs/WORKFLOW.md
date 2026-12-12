@@ -22,7 +22,7 @@ Claude Code, `.agents/skills/` for Codex/Gemini/generic hosts including Hermes, 
 `.github/skills/` for Copilot) and verifies the engine binary runs. If verification fails, that is a
 harness defect to fix now, not a warning to carry into a gate run.
 
-Desktop apps: v0 ships MCP example configs only; the MCP server is a later phase (see
+Desktop apps: `pqh mcp` is a real stdio MCP server; host configs in `adapters/desktop/` (see
 IMPLEMENTATION-PLAN.md). Until it lands, desktop users run the CLI engine in a terminal and paste the
 JSON report, or use a CLI agent. Do not present example configs as a working desktop gate.
 

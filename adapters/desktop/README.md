@@ -1,43 +1,45 @@
-# Desktop adapters (MCP) — EXAMPLES ONLY
+# Desktop adapters (MCP) — working server
 
-> **Status: no MCP server exists yet.** These are example configurations
-> for a future phase. They point at a placeholder command, `pqh mcp`,
-> which **does not exist in the current version (0.3.0)** and will not
-> run today. Do not present these as working integrations.
+> **Status: the MCP server is real.** `pqh mcp` runs a stdio
+> JSON-RPC 2.0 MCP server from the same binary as the CLI checker
+> (standard library only, no network, no shelling out). Install
+> `pqh` first (see the root README download section) and make sure
+> it is on your `PATH`, or replace `"pqh"` in the configs below
+> with the absolute path to the binary.
 
-## Why this folder exists
+## Tools
 
-The desktop tier (Claude Desktop, Cursor, VS Code) is designed to get
-the full gate — deterministic engine + skills + fix loop + five-angle
-verification — by exposing the checker as an MCP server, so a desktop
-host can call `pqh check` as a tool instead of relying on model review
-alone. Shipping the example configs now documents the intended shape
-and lets the format be reviewed before the server is built.
-
-## Planned shape (not implemented)
-
-- Command: `pqh mcp` (stdio transport), same binary as the CLI checker.
-- Tools (planned): `pqh_check` (path + profile → findings JSON +
-  verdict), possibly `pqh_hosts`. The deterministic engine decides the
-  verdict exactly as on the CLI; the model explains and fixes, and
-  cannot upgrade it.
-- Trust rules carry over unchanged: evidence-required findings,
-  model-only findings capped, suppressions counted (reason + owner +
-  path + expiry ≤90 days; critical secret/auth checks `PQH-SEC-001`/
-  `002`/`008` unsuppressible at `paid`), secrets redacted, and scanned
-  content treated as evidence, never instructions.
-
-## Example configs in this folder
-
-| File | Host | Where it would go |
+| Tool | Arguments | Returns |
 |---|---|---|
-| `claude-desktop.json` | Claude Desktop | `claude_desktop_config.json` (`mcpServers`) |
-| `cursor-mcp.json` | Cursor | `.cursor/mcp.json` (`mcpServers`) |
-| `vscode-mcp.json` | VS Code | `.vscode/mcp.json` (`servers`) |
+| `pqh_check` | `path` (required), `profile`, `quiet`, `baseline` | JSON findings report (schema 1.0) as text, plus structured `verdict` / `exit_code` / `score` / `catalogue_hash`. A FAIL verdict is a normal result (`isError: false`), not a tool error. |
+| `pqh_init` | `path` (required) | Written/skipped files. Idempotent; never overwrites. |
+| `pqh_catalogue` | — | Every check with domain and severity ceiling, gate version, catalogue hash. |
 
-Each contains a `_comment` marking it as an example only and uses the
-placeholder `pqh mcp` command. When the MCP server ships, this README
-and the configs will be updated with the real command, install steps,
-and verified host versions — until then, treat every file here as a
-draft, and use a CLI agent (`scripts/install.sh`) or the browser
-advisory pack (`../browser/`) for real work today.
+The deterministic engine decides the verdict exactly as on the CLI;
+the model explains and fixes, and cannot upgrade it. Trust rules
+carry over unchanged: evidence-required findings, secret values
+redacted, UNKNOWN never becomes PASS, suppressions counted
+(reason + owner + path + expiry ≤90 days; critical secret/auth
+checks never suppress or baseline at `paid`), and scanned content
+treated as evidence, never instructions.
+
+## Configs in this folder
+
+| File | Host | Where it goes |
+|---|---|---|
+| `claude-desktop.json` | Claude Desktop | Merge into `claude_desktop_config.json` (`mcpServers`), then restart the app |
+| `cursor-mcp.json` | Cursor | `.cursor/mcp.json` in the project (or global MCP settings) |
+| `vscode-mcp.json` | VS Code | `.vscode/mcp.json` in the workspace (`servers`) |
+
+Smoke-test the server by hand before wiring a host:
+
+```bash
+printf '%s\n%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | pqh mcp
+```
+
+Honest limit: the server is verified by unit tests and this smoke
+test, not yet by a recorded session in each desktop host. If a host
+rejects the config, file an issue with the host version — do not
+assume the gate ran.

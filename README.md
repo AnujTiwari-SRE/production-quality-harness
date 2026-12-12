@@ -22,7 +22,7 @@ months.
 
 **Status: v0.4.0 — foundation, calibration, 4-angle audit hardening, IaC gate checks (Terraform/Ansible/Docker/compose), `pqh init`, quiet mode, and the baseline ratchet.** The deterministic checker, eight skills,
 CLI installers, browser advisory pack, and CI are real and tested. The
-MCP server (desktop tier), deep per-stack probes, and the automated
+deep per-stack probes and the automated
 learning loop are not built yet — they are labelled as such everywhere,
 including in this README. See [Honest status](#honest-status-and-limitations).
 
@@ -260,7 +260,7 @@ check for a context failure, teaches the system nothing and adds noise.
 
 **Self-healing is per host type.** CLI agents: detect broken installs
 (skills in the wrong directory, stale engine binary, unreadable config),
-repair them, then re-run the full gate. Desktop apps (MCP, later phase):
+repair them, then re-run the full gate. Desktop apps (MCP, `pqh mcp`):
 detect config drift and verify with known-answer fixtures before trusting
 results. Browser chats: healing is limited to the pack itself — clearer
 instructions, honest capability statements, routing the user to a real
@@ -276,7 +276,8 @@ catalogue stays lean.
 **Honest limits.** The harness cannot change model weights or the closed
 internals of ChatGPT/Claude/Gemini apps; everything it heals is the layer
 it controls. Browser hosts stay advisory in every phase. The MCP server
-is not built yet (desktop tier is example configs). The automated
+is built (`pqh mcp`, stdio; unit-tested, not yet recorded in each
+desktop host). The automated
 learning loop is not built yet either — v0 ships the data model, skills,
 and templates, and the agent runs the loop by following the
 `host-adaptation` skill. Cross-user learning does not exist in v0 (no
@@ -296,7 +297,7 @@ Angles report before seeing each other's verdicts, to avoid anchoring.
 overrides a security blocker.** Disagreements escalate to the human with
 both evidence bundles attached.
 
-![Diagram: five verification angles — security and privacy, reliability and ops, correctness and data, performance/scale/cost, architecture and quality — each able to veto PASS, feeding a verdict box with PASS, PASS WITH FIXES and FAIL exit codes, beside host tiers showing CLI as full gate, desktop MCP planned, and browser chat advisory only, never PASS](docs/assets/verification.svg)
+![Diagram: five verification angles — security and privacy, reliability and ops, correctness and data, performance/scale/cost, architecture and quality — each able to veto PASS, feeding a verdict box with PASS, PASS WITH FIXES and FAIL exit codes, beside host tiers showing CLI as full gate, desktop MCP full gate, and browser chat advisory only, never PASS](docs/assets/verification.svg)
 
 *Five independent angles feed one stamped verdict; host tier decides how
 strong that verdict can be.*
@@ -331,7 +332,7 @@ label the result advisory, because same-context review is weaker evidence.
 | Tier | Hosts | Strength |
 |---|---|---|
 | CLI agents | Claude Code, Codex, Gemini CLI, Cursor, Copilot, Hermes, others | Full: deterministic engine + skills + fix loop + five-angle verification |
-| Desktop apps | Claude Desktop, Cursor, VS Code (via MCP) | Full once the MCP server ships (later phase); v0 ships example configs only — do not present them as a working desktop gate |
+| Desktop apps | Claude Desktop, Cursor, VS Code (via MCP) | Full: `pqh mcp` stdio server (tools `pqh_check`, `pqh_init`, `pqh_catalogue`) + configs in `adapters/desktop/`; unit-tested, per-host session recording still pending |
 | Browser chats | Muse, ChatGPT, Gemini, Claude web | Advisory: instruction pack, sequential angles, honest limits, never a PASS |
 
 ### Download
@@ -386,6 +387,7 @@ help` prints the same list.
 | `pqh check <path> [--profile prototype\|public\|paid] [--json] [--quiet] [--baseline[=<path>]] [--write-baseline] [--no-baseline] [--audit-deps]` | Run the deterministic gate on a tree (path defaults to `.`, profile defaults to `public`; `.pqh/config.json` may only raise strictness, never lower it — CI should pass `--profile` explicitly). `--profile=<name>` also works. `--quiet` shows only blocking findings plus a hidden-count summary (JSON and verdict unchanged). `--write-baseline` records current findings in `.pqh/baseline.json` (line-content hashes, never secret values); later runs auto-detect it and block only on **new** findings — the ratchet for existing projects. Baselined findings stay listed and counted, cap the score at 94, baselined critical/high prevents a clean PASS, and critical secret/auth checks never baseline away at `paid`. Baseline is a ratchet, not forgiveness. `--audit-deps` is the only network path in `check`: it queries OSV.dev for known CVEs in `package-lock.json`/`go.mod`/`requirements.txt` (off by default; offline/unreachable/rate-limited is UNKNOWN, never a silent pass). |
 | `pqh init [path]` | Wire the gate into the path you already take: writes `.github/workflows/production-gate.yml` (SHA-pinned actions, fails only on FAIL), `.git/hooks/pre-push` (blocks only on FAIL, never on PASS WITH FIXES; no-op if `pqh` is not installed), and `.pqh/config.json`. Never overwrites existing files — reports them skipped. Idempotent. |
 | `pqh probe --url <staging-url> [--supabase-url <url> --anon-key <key>] [--profile …] [--json]` | Live staging probe: health status/latency, missing security headers, and — with a Supabase anon key — unauthenticated table reads, upgrading the `PQH-SEC-007` RLS hint to verified evidence (`PQH-SEC-012`). The key is never printed; unreachable targets are UNKNOWN. |
+| `pqh mcp` | MCP server over stdio (newline-delimited JSON-RPC 2.0) for desktop hosts: tools `pqh_check` (path/profile/quiet/baseline → JSON report + verdict + exit code; FAIL is a result, not a tool error), `pqh_init`, `pqh_catalogue`. No network, no shelling out; stdout is protocol only. Configs in `adapters/desktop/`. |
 | `pqh catalogue` | List every check with domain and severity, plus the gate version and catalogue hash stamped on verdicts. |
 | `pqh hosts` | Supported hosts (CLI agents, desktop, browser) and where skills install for each. |
 | `pqh version` (also `--version`, `-v`) | Print tool and findings-schema versions. |
@@ -417,7 +419,7 @@ Real output on this repository itself, at the strictest profile:
 
 ```text
 $ ./pqh check . --profile paid
-Production gate: PASS  (profile: paid, score: 100/100, 126 files scanned)
+Production gate: PASS  (profile: paid, score: 100/100, 128 files scanned)
 Gate version 0.4.0, catalogue 78e28e0809e55a02, suppressions: 0, unknowns: 0
 
 [security-privacy]
@@ -488,10 +490,10 @@ agent to "run the production gate" before shipping. The
 `production-gate` skill orchestrates: detect host and stack, run the
 engine, fix with the domain skills, verify from five angles, then verdict.
 
-**Desktop apps:** v0 ships MCP example configs in `adapters/desktop/`
-(Claude Desktop, Cursor, VS Code). The MCP server itself is a later phase.
-Until it lands, desktop users run the CLI engine in a terminal or use a
-CLI agent.
+**Desktop apps:** run `pqh mcp` — a real stdio MCP server in the same
+binary (tools `pqh_check`, `pqh_init`, `pqh_catalogue`). Ready configs
+for Claude Desktop, Cursor, and VS Code are in `adapters/desktop/`;
+`pqh` must be on `PATH` or referenced by absolute path.
 
 **Browser chats:** paste the single-file pack in `adapters/browser/` into
 Muse, ChatGPT, Gemini, or Claude web. Everything it produces is labelled
@@ -726,7 +728,7 @@ What backs the claims above, and what does not:
   (it does, 100/100 at paid). These are release blockers for this repo
   itself.
 - **Self-gate.** This repository passes its own gate at the strictest
-  profile: PASS, 100/100, 126 files scanned, 0 suppressions, 0 unknowns, 2 info findings on our own tests
+  profile: PASS, 100/100, 128 files scanned, 0 suppressions, 0 unknowns, 2 info findings on our own tests
   (output above, reproducible with `./pqh check . --profile paid`).
 - **A real false positive, found and fixed.** During the self-gate, the
   public-env secret check fired on the engine's own detection strings in
@@ -786,15 +788,14 @@ What backs the claims above, and what does not:
 profiles, verdicts, suppressions, UNKNOWN semantics, JSON findings
 contract v1.0 with gate-version/catalogue-hash stamps; eight skills
 (orchestrator, five-angle verifier, five domain skills, host-adaptation);
-CLI installers; browser advisory pack; desktop MCP example configs;
+CLI installers; browser advisory pack; desktop MCP server (`pqh mcp`)
+with host configs;
 host/model/user/project profile and lessons templates; CI for three
 platforms; architecture, workflow, implementation plan, references, and
 research summary docs.
 
 **Not built yet, honestly labelled:**
 
-- No MCP server — the desktop tier is example configs pointing at a
-  future server. Desktop users run the CLI engine today.
 - No automated learning loop — v0 ships the data model, skills, and
   templates; the agent runs the loop by following the `host-adaptation`
   skill.
@@ -817,7 +818,7 @@ research summary docs.
 ## Repository layout and docs
 
 ```
-cmd/pqh/            CLI entry point (check, init, hosts, version, catalogue)
+cmd/pqh/            CLI entry point (check, probe, init, mcp, hosts, version, catalogue)
 internal/check/     deterministic checks + seeded-fault tests
 internal/finding/   versioned findings contract + verdict logic
 skills/             production-gate (orchestrator), verify-five-angles,
@@ -825,7 +826,8 @@ skills/             production-gate (orchestrator), verify-five-angles,
                     performance-cost, architecture-quality,
                     host-adaptation (self-improve/self-heal around host)
 adapters/browser/   single-file advisory pack for browser chats
-adapters/desktop/   MCP config examples (server is a later phase)
+adapters/desktop/   MCP host configs for `pqh mcp` (Claude Desktop, Cursor, VS Code)
+internal/mcp/       stdio MCP server (JSON-RPC 2.0, stdlib only)
 scripts/            install.sh / install.ps1
 memory/             host-profile and lessons templates
 docs/               ARCHITECTURE, WORKFLOW, IMPLEMENTATION-PLAN,

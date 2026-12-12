@@ -100,7 +100,7 @@ produce before re-verification.
 | Tier | Hosts | Strength |
 |---|---|---|
 | CLI agents | Claude Code, Codex, Hermes, Gemini CLI, Cursor, Copilot, others | Full: engine, skills, fix loop, five-angle verification |
-| Desktop apps | Claude Desktop, Cursor, VS Code via MCP | Full once the MCP server ships (later phase); v0 ships example configs only |
+| Desktop apps | Claude Desktop, Cursor, VS Code via MCP | Full: `pqh mcp` stdio server + host configs in `adapters/desktop/` |
 | Browser chats | Muse, ChatGPT, Gemini, Claude web | Advisory only: instruction pack, sequential angles, verdict `ADVISORY`, never PASS |
 
 The adapter's job is translation, not judgment: install skills where the host looks for them, invoke the
@@ -270,7 +270,7 @@ failure, or a new check for a context failure, teaches the system nothing and ad
 - **CLI agents:** detect broken installs (skills in the wrong directory, engine binary missing or stale,
   config unreadable), repair them, then re-run the full gate. Healing fixes the harness, never the
   verdict.
-- **Desktop apps (MCP, later phase):** detect server/config drift, re-register tools, verify with a
+- **Desktop apps (MCP, `pqh mcp`):** detect server/config drift, re-register tools, verify with a
   known-answer check (the badapp fixture must FAIL, the goodapp fixture must PASS) before trusting
   results.
 - **Browser chats:** healing is limited to the pack itself — clearer instructions, honest capability

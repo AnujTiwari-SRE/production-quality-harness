@@ -38,6 +38,22 @@ catalogue 41 → 46 checks, logic version 5, catalogue hash
   real network in tests); `testdata/framework-bad` FAILs with
   SEC-009/010/011, `testdata/framework-good` PASSes clean at paid.
 
+
+Phase 2 of the v0.5.0 upgrade (version stays 0.4.0 until Phase 5):
+
+- **`pqh mcp` stdio MCP server** (JSON-RPC 2.0, newline-delimited,
+  stdlib only): `initialize` (protocol negotiation), `ping`,
+  `tools/list`, `tools/call` with tools `pqh_check`
+  (path/profile/quiet/baseline → JSON report + verdict + exit code;
+  FAIL is a result, `isError: false`), `pqh_init` (idempotent), and
+  `pqh_catalogue`. Malformed JSON returns `-32700` and the server
+  keeps serving; unknown methods `-32601`; notifications get no
+  reply. No network, no shelling out; stdout is protocol only.
+- **Desktop tier is real**: `adapters/desktop/` configs now point at
+  the working `pqh mcp` command (Claude Desktop, Cursor, VS Code).
+  Verified by unit tests + smoke test; a recorded session in each
+  desktop host is still pending and labelled as such.
+
 ## [0.4.0] — IaC gate, habit + convenience fixes
 
 Founder-panel driven: ships-fast users forget the gate, scanner

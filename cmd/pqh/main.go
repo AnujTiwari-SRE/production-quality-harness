@@ -18,6 +18,7 @@ import (
 
 	"github.com/AnujTiwari-SRE/production-quality-harness/internal/check"
 	"github.com/AnujTiwari-SRE/production-quality-harness/internal/finding"
+	"github.com/AnujTiwari-SRE/production-quality-harness/internal/mcp"
 )
 
 func main() {
@@ -36,6 +37,16 @@ func run(args []string) int {
 		return runProbe(args[1:])
 	case "init":
 		return runInit(args[1:])
+	case "mcp":
+		if len(args) > 1 {
+			fmt.Fprintln(os.Stderr, "pqh: mcp takes no arguments (stdio JSON-RPC server)")
+			return 2
+		}
+		if err := mcp.Serve(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "pqh mcp:", err)
+			return 2
+		}
+		return 0
 	case "catalogue", "hosts", "version", "--version", "-v":
 		if len(args) > 1 {
 			fmt.Fprintf(os.Stderr, "pqh: %s takes no arguments\n", args[0])
@@ -70,6 +81,7 @@ Usage:
   pqh probe --url <staging-url> [--supabase-url <url> --anon-key <key>]
             [--profile prototype|public|paid] [--json]
   pqh init [path]
+  pqh mcp            MCP server over stdio (tools: pqh_check, pqh_init, pqh_catalogue)
   pqh catalogue
   pqh hosts
   pqh version
@@ -390,8 +402,8 @@ CLI agents (full strength — engine + skills):
   copilot   GitHub Copilot     .github/skills/
   generic   Hermes and others  .agents/skills/
 
-Desktop apps (full strength via MCP — server lands in a later phase;
-example configs only for now, see adapters/desktop/):
+Desktop apps (full strength via MCP — run "pqh mcp", stdio;
+configs in adapters/desktop/):
   Claude Desktop, Cursor, VS Code
 
 Browser chats (advisory only — never a real PASS):

@@ -65,7 +65,7 @@ Attribute every failure before adapting — the fix depends on the cause:
 - **Desktop apps (MCP)**: connection drops → retry once, then fall back
   to whatever local/file access exists and label results with what
   couldn't be checked; never silently present partial checks as full.
-  (v0: MCP server not shipped yet — example configs only.)
+  (Server: `pqh mcp` stdio; configs in `adapters/desktop/`.)
 - **Browser chats**: no execution, sequential angles, advisory verdict
   only. Heal by asking for the right uploads (file tree, key files,
   `pqh --json` output run locally) and stating unverified areas.

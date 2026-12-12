@@ -1,12 +1,9 @@
 {
-    "_comment": "EXAMPLE ONLY (current version 0.3.0) - no MCP server exists yet. 'pqh mcp' is a placeholder for a future command and will not run today. See README.md in this folder.",
     "servers": {
         "production-quality-harness": {
-            "args": [
-                "mcp"
-            ],
+            "type": "stdio",
             "command": "pqh",
-            "type": "stdio"
+            "args": ["mcp"]
         }
     }
 }

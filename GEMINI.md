@@ -57,7 +57,7 @@ pre-push hook) and, for legacy projects, the baseline ratchet
   domain skills, host-adaptation (self-improve/self-heal around host).
 - `docs/` — ARCHITECTURE, WORKFLOW, IMPLEMENTATION-PLAN, REFERENCES, RESEARCH-SUMMARY.
 - `adapters/browser/` — advisory pack for browser chats.
-- `adapters/desktop/` — MCP config examples (server not shipped yet).
+- `adapters/desktop/` — MCP host configs for the real `pqh mcp` stdio server.
 - `memory/` — host-profile and lessons templates.
 
 Working on this repo itself: `gofmt` clean, `go vet ./...`,
