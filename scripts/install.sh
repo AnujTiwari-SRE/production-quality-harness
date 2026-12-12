@@ -10,14 +10,18 @@ set -euo pipefail
 
 AGENT="auto"
 TARGET="."
+LITE=0
 
 usage() {
   cat <<'EOF'
 Usage: scripts/install.sh [--agent claude|codex|gemini|cursor|copilot|generic|auto]
-                          [--target <dir>]
+                          [--target <dir>] [--lite]
 
   --agent   Which agent to install for (default: auto-detect, fallback generic)
   --target  Project directory to install into (default: current directory)
+  --lite    Compact 2-skill bundle for smaller/faster models:
+            production-gate (reused as-is from skills/) + condensed
+            verify-five-angles (skills-lite/). Default: all 8 skills.
 
 Install locations (relative to --target):
   claude           .claude/skills
@@ -43,6 +47,7 @@ while [ $# -gt 0 ]; do
     --target)
       [ $# -ge 2 ] || { echo "error: --target needs a value" >&2; exit 2; }
       TARGET="$2"; shift 2 ;;
+    --lite) LITE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "error: unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -51,6 +56,10 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SRC_SKILLS="$SCRIPT_DIR/../skills"
 [ -d "$SRC_SKILLS" ] || { echo "error: skills/ not found next to this script ($SRC_SKILLS)" >&2; exit 1; }
+if [ "$LITE" -eq 1 ]; then
+  [ -f "$SRC_SKILLS/production-gate/SKILL.md" ] || { echo "error: skills/production-gate not found" >&2; exit 1; }
+  [ -f "$SCRIPT_DIR/../skills-lite/verify-five-angles/SKILL.md" ] || { echo "error: skills-lite/verify-five-angles not found" >&2; exit 1; }
+fi
 [ -d "$TARGET" ] || { echo "error: target directory does not exist: $TARGET" >&2; exit 1; }
 # Physical path: the target root itself may be a symlink the user chose;
 # everything *below* it is checked component by component.
@@ -99,7 +108,14 @@ ensure_dir() {
 install_into() {
   local rel="$1" dest="$TARGET/$1" skill name src_file rel_file dst_file backup n
   ensure_dir "$rel"
-  for skill in "$SRC_SKILLS"/*/; do
+  local skill_dirs=()
+  if [ "$LITE" -eq 1 ]; then
+    # Lite reuses production-gate as-is (no drift) + condensed verifier.
+    skill_dirs=("$SRC_SKILLS/production-gate/" "$SCRIPT_DIR/../skills-lite/verify-five-angles/")
+  else
+    skill_dirs=("$SRC_SKILLS"/*/)
+  fi
+  for skill in "${skill_dirs[@]}"; do
     [ -f "$skill/SKILL.md" ] || continue
     name="$(basename "$skill")"
     if [ -n "$(find "$skill" -type l -print -quit)" ]; then

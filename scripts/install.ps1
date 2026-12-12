@@ -13,12 +13,16 @@
 .EXAMPLE
   scripts\install.ps1 -Agent claude
   scripts\install.ps1 -Agent auto -Target C:\path\to\project
+  scripts\install.ps1 -Agent claude -Lite
 #>
 [CmdletBinding()]
 param(
     [ValidateSet('claude', 'codex', 'gemini', 'cursor', 'copilot', 'generic', 'auto')]
     [string]$Agent = 'auto',
-    [string]$Target = '.'
+    [string]$Target = '.',
+    # Compact 2-skill bundle: production-gate (reused as-is) +
+    # condensed verify-five-angles from skills-lite. Default: 8 skills.
+    [switch]$Lite
 )
 
 $ErrorActionPreference = 'Stop'
@@ -41,6 +45,12 @@ if ([string]::IsNullOrEmpty($PSScriptRoot)) {
 $SrcSkills = Join-Path $PSScriptRoot '..\skills'
 if (-not (Test-Path $SrcSkills -PathType Container)) {
     Fail "skills/ not found next to this script ($SrcSkills)"
+}
+if ($Lite) {
+    $liteVerify = Join-Path $PSScriptRoot '..\skills-lite\verify-five-angles\SKILL.md'
+    if (-not (Test-Path $liteVerify -PathType Leaf)) {
+        Fail "skills-lite/verify-five-angles not found next to this script ($liteVerify)"
+    }
 }
 if (-not (Test-Path $Target -PathType Container)) {
     Fail "target directory does not exist: $Target"
@@ -91,9 +101,17 @@ function Ensure-Dir([string]$Rel) {
 
 function Install-Into([string]$Rel) {
     $dest = Ensure-Dir $Rel
-    # -Force so hidden skill folders/files are included.
-    Get-ChildItem -LiteralPath $SrcSkills -Directory -Force | ForEach-Object {
-        $skillDir = $_
+    if ($Lite) {
+        $skillPaths = @(
+            (Join-Path $SrcSkills 'production-gate'),
+            (Join-Path $PSScriptRoot '..\skills-lite\verify-five-angles')
+        )
+    } else {
+        # -Force so hidden skill folders/files are included.
+        $skillPaths = @(Get-ChildItem -LiteralPath $SrcSkills -Directory -Force | ForEach-Object { $_.FullName })
+    }
+    foreach ($skillPath in $skillPaths) {
+        $skillDir = Get-Item -LiteralPath $skillPath -Force
         if (Test-Path -LiteralPath (Join-Path $skillDir.FullName 'SKILL.md') -PathType Leaf) {
             if (Test-ReparsePoint $skillDir.FullName) {
                 Fail "refusing to install symlinked skill folder: $($skillDir.FullName)"

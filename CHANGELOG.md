@@ -6,6 +6,21 @@ begin.
 
 ## [Unreleased]
 
+Phase 4 of the v0.5.0 upgrade (version stays 0.4.0 until Phase 5):
+
+- **Lite bundle**: `scripts/install.sh --lite` / `install.ps1 -Lite`
+  install a compact 2-skill bundle for smaller/faster models —
+  `production-gate` reused as-is from `skills/` (no drift) plus a
+  condensed `verify-five-angles` in `skills-lite/` (same veto,
+  evidence, and browser-advisory rules). Default install unchanged
+  (8 skills). `install.ps1` parity added; still untested on Windows.
+- **README trimmed** 922 → 202 lines: 60-second quickstart
+  (install → check → init → mcp), sample output, compact 46-check
+  summary, host tiers, honest status. Deep content moved verbatim,
+  not deleted: `docs/MEASUREMENT.md`, `docs/LICENCE-NOTES.md`,
+  `docs/CONVEYOR.md`, `docs/CATALOGUE.md`, `docs/EVIDENCE.md`
+  (diagrams embedded there, linked from README).
+
 Phase 1 of the v0.5.0 upgrade (version stays 0.4.0 until Phase 5;
 catalogue 41 → 46 checks, logic version 5, catalogue hash
 `78e28e0809e55a02`):
