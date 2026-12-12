@@ -24,6 +24,10 @@ Polish (logic version 8, catalogue hash `810da02b84426984`):
   to stdout/stderr/JSON) and `--audit-deps` (OSV severity mapping,
   clean response, 500/429/malformed/mismatched-count/timeout all
   UNKNOWN, never PASS). No external network or flaky timing in CI.
+- **`pqh mcp --print-config [claude|cursor|vscode]`**: prints a
+  ready-to-paste MCP config snippet with the running binary's
+  absolute path (pure JSON to stdout, paste instruction to stderr).
+  Writes nothing — global IDE configs are never modified.
 
 ## [0.5.0] — framework heuristics, MCP, feedback loop, calibration
 

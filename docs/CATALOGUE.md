@@ -13,6 +13,7 @@ help` prints the same list.
 | `pqh init [path]` | Wire the gate into the path you already take: writes `.github/workflows/production-gate.yml` (SHA-pinned actions, fails only on FAIL), `.git/hooks/pre-push` (blocks only on FAIL, never on PASS WITH FIXES; no-op if `pqh` is not installed), and `.pqh/config.json`. Never overwrites existing files — reports them skipped. Idempotent. |
 | `pqh probe --url <staging-url> [--supabase-url <url> --anon-key <key>] [--profile …] [--json]` | Live staging probe: health status/latency, missing security headers, and — with a Supabase anon key — unauthenticated table reads, upgrading the `PQH-SEC-007` RLS hint to verified evidence (`PQH-SEC-012`). The key is never printed; unreachable targets are UNKNOWN. |
 | `pqh mcp` | MCP server over stdio (newline-delimited JSON-RPC 2.0) for desktop hosts: tools `pqh_check` (path/profile/quiet/baseline → JSON report + verdict + exit code; FAIL is a result, not a tool error), `pqh_init`, `pqh_catalogue`. No network, no shelling out; stdout is protocol only. Configs in `adapters/desktop/`. |
+| `pqh mcp --print-config [claude\|cursor\|vscode]` | Print a ready-to-paste MCP config snippet with the running binary's absolute path filled in (no arg = claude shape; VS Code uses the `servers` key). Pure JSON to stdout, paste instruction to stderr; writes nothing — your IDE config is never modified. Unknown host is a usage error (exit 2). |
 | `pqh feedback --check <ID> --useful\|--not-useful [--reason "..."] [--path <dir>]` | Record usefulness feedback on a check, appended to `.pqh/feedback.jsonl` (timestamp, check, reason, gate version, catalogue hash). Unknown IDs error; reasons capped at 500 chars and secret-like strings are rejected with nothing written. Append-only. |
 | `pqh stats [--path <dir>] [--json]` | Per-check useful/not-useful rates from `.pqh/feedback.jsonl` (missing file = zero report; malformed lines counted as skipped). Tricorder thresholds with a ≥10-sample guard: ≥10% not-useful = probation, >25% = human review required. Stats never auto-demote a check — demotion needs measured false positives, human approval, and an expiry. |
 | `pqh catalogue` | List every check with domain and severity, plus the gate version and catalogue hash stamped on verdicts. |
@@ -46,7 +47,7 @@ Real output on this repository itself, at the strictest profile:
 
 ```text
 $ ./pqh check . --profile paid
-Production gate: PASS  (profile: paid, score: 100/100, 139 files scanned)
+Production gate: PASS  (profile: paid, score: 100/100, 144 files scanned)
 Gate version 0.5.0, catalogue 810da02b84426984, suppressions: 0, unknowns: 0
 
 [security-privacy]

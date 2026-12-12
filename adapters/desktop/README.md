@@ -23,6 +23,18 @@ redacted, UNKNOWN never becomes PASS, suppressions counted
 checks never suppress or baseline at `paid`), and scanned content
 treated as evidence, never instructions.
 
+## Zero-friction setup: `pqh mcp --print-config`
+
+```bash
+pqh mcp --print-config claude   # or cursor | vscode; no arg = claude shape
+```
+
+Prints a ready-to-paste config snippet with the absolute path of
+the running `pqh` binary already filled in — no PATH guessing.
+JSON goes to stdout, the paste instruction to stderr, and nothing
+is written to your IDE config: you paste it yourself, so an
+existing global config is never blindly overwritten.
+
 ## Configs in this folder
 
 | File | Host | Where it goes |

@@ -44,6 +44,7 @@ pqh init /path/to/your/app
 
 # 4. Desktop apps: real MCP server over stdio (configs: adapters/desktop/)
 pqh mcp    # tools: pqh_check, pqh_init, pqh_catalogue
+pqh mcp --print-config cursor   # ready-to-paste config JSON (claude|cursor|vscode); writes nothing
 ```
 
 Install the skills into your agent (then ask it to "run the production
@@ -155,7 +156,7 @@ rules, the conveyor model, self-healing, and five-angle verification:
 server, `pqh feedback`/`stats` (Tricorder thresholds, never auto-demote),
 lite bundle, profiles/suppressions/UNKNOWN semantics, JSON contract v1.0;
 eight skills; installers; browser pack; CI on three platforms. This repo
-passes its own gate at `paid` (PASS 100/100, 139 files scanned,
+passes its own gate at `paid` (PASS 100/100, 144 files scanned,
 0 suppressions, 0 unknowns, info findings on our own test dummies only).
 Evidence and the 4-angle audit: [docs/EVIDENCE.md](docs/EVIDENCE.md).
 Calibration on 17 real public repos: [docs/CALIBRATION.md](docs/CALIBRATION.md). Founder evaluation:

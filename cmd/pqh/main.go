@@ -42,15 +42,7 @@ func run(args []string) int {
 	case "stats":
 		return runStats(args[1:])
 	case "mcp":
-		if len(args) > 1 {
-			fmt.Fprintln(os.Stderr, "pqh: mcp takes no arguments (stdio JSON-RPC server)")
-			return 2
-		}
-		if err := mcp.Serve(os.Stdin, os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "pqh mcp:", err)
-			return 2
-		}
-		return 0
+		return runMCP(args[1:], os.Stdout, os.Stderr)
 	case "catalogue", "hosts", "version", "--version", "-v":
 		if len(args) > 1 {
 			fmt.Fprintf(os.Stderr, "pqh: %s takes no arguments\n", args[0])
@@ -88,6 +80,9 @@ Usage:
   pqh feedback --check <ID> --useful|--not-useful [--reason "..."] [--path <dir>]
   pqh stats [--path <dir>] [--json]
   pqh mcp            MCP server over stdio (tools: pqh_check, pqh_init, pqh_catalogue)
+  pqh mcp --print-config [claude|cursor|vscode]
+                     print a ready-to-paste MCP config snippet (JSON to
+                     stdout, paste instructions to stderr; writes nothing)
   pqh catalogue
   pqh hosts
   pqh version
@@ -96,6 +91,40 @@ Exit codes: 0 PASS, 1 PASS WITH FIXES, 2 FAIL.
 The gate is decided by deterministic checks with evidence.
 A model may explain and fix findings; it cannot upgrade a verdict.
 `)
+}
+
+// runMCP runs the stdio MCP server, or with --print-config prints a
+// ready-to-paste host config snippet. Print mode writes nothing:
+// JSON goes to stdout (pure, parseable), paste instructions to stderr.
+func runMCP(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		if err := mcp.Serve(os.Stdin, stdout); err != nil {
+			fmt.Fprintln(stderr, "pqh mcp:", err)
+			return 2
+		}
+		return 0
+	}
+	if args[0] != "--print-config" || len(args) > 2 {
+		fmt.Fprintln(stderr, "pqh: usage: pqh mcp [--print-config [claude|cursor|vscode]]")
+		return 2
+	}
+	host := ""
+	if len(args) == 2 {
+		host = args[1]
+	}
+	exe, err := mcp.ExecutablePath()
+	if err != nil {
+		fmt.Fprintln(stderr, "pqh mcp --print-config: cannot resolve executable path:", err)
+		return 2
+	}
+	snippet, instruction, err := mcp.PrintConfig(exe, host)
+	if err != nil {
+		fmt.Fprintln(stderr, "pqh mcp --print-config:", err)
+		return 2
+	}
+	fmt.Fprintln(stderr, instruction)
+	fmt.Fprint(stdout, string(snippet))
+	return 0
 }
 
 func runCheck(args []string) int {
