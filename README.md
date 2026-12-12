@@ -342,13 +342,12 @@ go build -o pqh ./cmd/pqh
 ./pqh version
 ```
 
-**3. Release binaries:** pushing a version tag (`v*`) triggers the
-GitHub release workflow, which builds `pqh` for Linux, macOS, and
-Windows (amd64 + arm64), publishes SHA-256 checksums, and attaches
-them to a GitHub release. Until the first tag is pushed, no release
-binaries exist — use `go install` or build from source. When they do
-exist, verify the checksum before running one; a gate you cannot verify
-is not a gate.
+**3. Release binaries:** download `pqh` for Linux, macOS, or Windows
+(amd64 + arm64) from the
+[GitHub releases page](https://github.com/AnujTiwari-SRE/production-quality-harness/releases)
+— first release: **v0.3.0**. Each release publishes SHA-256 checksums
+in `checksums.txt`; verify the checksum before running one. A gate you
+cannot verify is not a gate.
 
 **4. Skills only (no binary):** clone any mirror and run the installer
 into your project — see [Install the skills into your
