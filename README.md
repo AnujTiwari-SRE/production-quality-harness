@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+    <img src="docs/assets/logo-light.png" alt="production-quality-harness — launch only when ready" width="640">
+  </picture>
+</p>
+
 # Production Quality Harness
 
 [![CI](https://github.com/AnujTiwari-SRE/production-quality-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/AnujTiwari-SRE/production-quality-harness/actions/workflows/ci.yml)
