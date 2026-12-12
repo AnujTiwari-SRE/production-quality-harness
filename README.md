@@ -102,6 +102,11 @@ and Netflix (plus one narrow, well-documented Apple practice), distilled
 in original wording, scaled down to a solo or small-team product, and
 turned into checks that produce evidence.
 
+![Diagram: each production-quality domain — SRE, security, code quality, check noise, release, launch readiness — mapped to the published practice it is measured against, from the Google SRE books to Amazon ORR](docs/assets/measurement.svg)
+
+*How production quality is measured, and compared to what: published
+practices per domain, scaled down — never private code or scale.*
+
 Explicitly:
 
 - **Compared to published practices, not private code or scale.** No
@@ -162,6 +167,11 @@ org chart does not.
 
 The central research finding: **no company studied relies on one launch
 review.** The documented pattern is a conveyor with checks at every joint:
+
+![Diagram: the production conveyor — small diff, mandatory review, static analysis in review, presubmit/CI gate where pqh runs, trunk, tiered rollout behind flags, auto-rollback on alarms, SLO/incident feedback, and a loop arrow back as each failure adds a new check](docs/assets/conveyor.svg)
+
+*No single gate: checks at every joint, and every failure becomes a new
+check. Deterministic checks block; the model explains and fixes.*
 
 ```
 small changes → mandatory review → static analysis inside the workflow
@@ -284,6 +294,11 @@ Angles report before seeing each other's verdicts, to avoid anchoring.
 overrides a security blocker.** Disagreements escalate to the human with
 both evidence bundles attached.
 
+![Diagram: five verification angles — security and privacy, reliability and ops, correctness and data, performance/scale/cost, architecture and quality — each able to veto PASS, feeding a verdict box with PASS, PASS WITH FIXES and FAIL exit codes, beside host tiers showing CLI as full gate, desktop MCP planned, and browser chat advisory only, never PASS](docs/assets/verification.svg)
+
+*Five independent angles feed one stamped verdict; host tier decides how
+strong that verdict can be.*
+
 1. **Security & privacy** — attack as an unauthenticated and a
    low-privilege user: authorization on every route/table, secrets in
    repo and bundle, data deletion path. This angle exists because the
@@ -393,7 +408,7 @@ Real output on this repository itself, at the strictest profile:
 
 ```text
 $ ./pqh check . --profile paid
-Production gate: PASS  (profile: paid, score: 100/100, 72 files scanned)
+Production gate: PASS  (profile: paid, score: 100/100, 76 files scanned)
 Gate version 0.3.0, catalogue 446034d465347242, suppressions: 0, unknowns: 0
 
 [security-privacy]
@@ -656,7 +671,7 @@ What backs the claims above, and what does not:
   (it does, 100/100 at paid). These are release blockers for this repo
   itself.
 - **Self-gate.** This repository passes its own gate at the strictest
-  profile: PASS, 100/100, 72 files scanned, 0 suppressions, 0 unknowns, 1 info finding on our own calibration test
+  profile: PASS, 100/100, 76 files scanned, 0 suppressions, 0 unknowns, 1 info finding on our own calibration test
   (output above, reproducible with `./pqh check . --profile paid`).
 - **A real false positive, found and fixed.** During the self-gate, the
   public-env secret check fired on the engine's own detection strings in

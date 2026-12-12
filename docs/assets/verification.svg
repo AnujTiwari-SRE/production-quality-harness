@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Five-angle final verification + host tiers</title>
+<rect x="1" y="1" width="1198" height="598" rx="16" fill="#FAFAFA" stroke="#D0D7DE"/>
+<text x="48" y="56" font-size="30" font-weight="700" fill="#1F2328">Five-angle final verification + host tiers</text>
+<text x="48" y="86" font-size="17" fill="#57606A">Independent angles, fresh context, falsification brief — any angle can veto PASS</text>
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606A"/></marker></defs>
+<rect x="48" y="130" width="330" height="64" rx="12" fill="#FFFFFF" stroke="#CF222E" stroke-width="2"/>
+<text x="213.0" y="158.0" font-size="18" font-weight="600" fill="#1F2328" text-anchor="middle">Security &amp; privacy</text><text x="213.0" y="178" font-size="13.5" font-weight="400" fill="#57606A" text-anchor="middle">can veto PASS</text><path d="M382,162.0 C 470,162.0 470,320 540,320" stroke="#57606A" stroke-width="2.5" fill="none" marker-end="url(#arr)"/>
+<rect x="48" y="212" width="330" height="64" rx="12" fill="#FFFFFF" stroke="#CF222E" stroke-width="2"/>
+<text x="213.0" y="240.0" font-size="18" font-weight="600" fill="#1F2328" text-anchor="middle">Reliability &amp; ops</text><text x="213.0" y="260" font-size="13.5" font-weight="400" fill="#57606A" text-anchor="middle">can veto PASS</text><path d="M382,244.0 C 470,244.0 470,320 540,320" stroke="#57606A" stroke-width="2.5" fill="none" marker-end="url(#arr)"/>
+<rect x="48" y="294" width="330" height="64" rx="12" fill="#FFFFFF" stroke="#CF222E" stroke-width="2"/>
+<text x="213.0" y="322.0" font-size="18" font-weight="600" fill="#1F2328" text-anchor="middle">Correctness &amp; data</text><text x="213.0" y="342" font-size="13.5" font-weight="400" fill="#57606A" text-anchor="middle">can veto PASS</text><path d="M382,326.0 C 470,326.0 470,320 540,320" stroke="#57606A" stroke-width="2.5" fill="none" marker-end="url(#arr)"/>
+<rect x="48" y="376" width="330" height="64" rx="12" fill="#FFFFFF" stroke="#CF222E" stroke-width="2"/>
+<text x="213.0" y="404.0" font-size="18" font-weight="600" fill="#1F2328" text-anchor="middle">Performance / scale / cost</text><text x="213.0" y="424" font-size="13.5" font-weight="400" fill="#57606A" text-anchor="middle">can veto PASS</text><path d="M382,408.0 C 470,408.0 470,320 540,320" stroke="#57606A" stroke-width="2.5" fill="none" marker-end="url(#arr)"/>
+<rect x="48" y="458" width="330" height="64" rx="12" fill="#FFFFFF" stroke="#CF222E" stroke-width="2"/>
+<text x="213.0" y="486.0" font-size="18" font-weight="600" fill="#1F2328" text-anchor="middle">Architecture &amp; quality</text><text x="213.0" y="506" font-size="13.5" font-weight="400" fill="#57606A" text-anchor="middle">can veto PASS</text><path d="M382,490.0 C 470,490.0 470,320 540,320" stroke="#57606A" stroke-width="2.5" fill="none" marker-end="url(#arr)"/>
+<rect x="548" y="230" width="300" height="180" rx="12" fill="#DAFBE1" stroke="#1A7F37" stroke-width="2"/>
+<text x="698.0" y="316.0" font-size="26" font-weight="600" fill="#1F2328" text-anchor="middle">Verdict</text><text x="698.0" y="394" font-size="13.5" font-weight="400" fill="#57606A" text-anchor="middle">PASS · PASS WITH FIXES · FAIL — exit</text><text x="698.0" y="411" font-size="13.5" font-weight="400" fill="#57606A" text-anchor="middle">0 / 1 / 2</text><text x="698" y="440" font-size="15" fill="#57606A" text-anchor="middle">No majority vote over a security blocker.</text>
+<rect x="896" y="130" width="256" height="392" rx="12" fill="#FFFFFF" stroke="#D0D7DE" stroke-width="2"/>
+<text x="1024" y="166" font-size="18" font-weight="700" fill="#1F2328" text-anchor="middle">Host tiers</text>
+<text x="1024" y="196" font-size="18" font-weight="600" fill="#1F2328" text-anchor="middle">CLI agent</text>
+<text x="1024" y="222" font-size="16" font-weight="600" fill="#1A7F37" text-anchor="middle">full gate</text>
+<text x="1024" y="266" font-size="18" font-weight="600" fill="#1F2328" text-anchor="middle">Desktop app</text>
+<text x="1024" y="292" font-size="16" font-weight="600" fill="#BF8700" text-anchor="middle">MCP — planned</text>
+<text x="1024" y="336" font-size="18" font-weight="600" fill="#1F2328" text-anchor="middle">Browser chat</text>
+<text x="1024" y="362" font-size="16" font-weight="600" fill="#CF222E" text-anchor="middle">ADVISORY only</text>
+<text x="1024" y="406" font-size="16" font-weight="600" fill="#CF222E" text-anchor="middle">never PASS</text>
+<text x="600.0" y="570" font-size="16" fill="#57606A" text-anchor="middle">Deterministic checks decide; five angles verify; the model never upgrades a verdict.</text>
+</svg>

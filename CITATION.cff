@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "Production Quality Harness"
+abstract: >-
+  A production-gate harness that installs into any CLI agent, desktop AI
+  app, or browser chat, checks the whole product — code, backend,
+  database, security, DevOps, SRE — against published Google, Meta,
+  Microsoft, Amazon, and Netflix production practices, and self-improves
+  and self-heals around the specific host using it.
+type: software
+authors:
+  - family-names: "Tiwari"
+    given-names: "Anuj Kumar"
+    affiliation: "Ciago Technologies"
+version: "0.3.0"
+date-released: "2026-12-12"
+license: Apache-2.0
+repository-code: "https://github.com/AnujTiwari-SRE/production-quality-harness"
+url: "https://github.com/AnujTiwari-SRE/production-quality-harness"
+keywords:
+  - production-readiness
+  - ai-agents
+  - code-quality
+  - sre
+  - security
+  - devops
+  - vibe-coding

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 672" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>How production quality is measured — and compared to what</title>
+<rect x="1" y="1" width="1198" height="670" rx="16" fill="#FAFAFA" stroke="#D0D7DE"/>
+<text x="48" y="56" font-size="30" font-weight="700" fill="#1F2328">How production quality is measured — and compared to what</text>
+<text x="48" y="86" font-size="17" fill="#57606A">Each domain is checked against published practice, scaled down to a solo / small-team product</text>
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606A"/></marker></defs>
+<text x="48" y="130" font-size="15" font-weight="700" fill="#57606A">DOMAIN</text><text x="470" y="130" font-size="15" font-weight="700" fill="#57606A">MEASURED AGAINST (PUBLISHED PRACTICE)</text>
+<rect x="48" y="148" width="340" height="56" rx="12" fill="#FFFFFF" stroke="#0969DA" stroke-width="2"/>
+<text x="218.0" y="182.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">SRE / reliability</text><line x1="396" y1="176" x2="452" y2="176" stroke="#57606A" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="460" y="148" width="692" height="56" rx="12" fill="#FFFFFF" stroke="#D0D7DE" stroke-width="2"/>
+<text x="806.0" y="182.0" font-size="16" font-weight="600" fill="#1F2328" text-anchor="middle">Google SRE Book + Workbook — SLOs, error budgets, launch coordination</text><rect x="48" y="220" width="340" height="56" rx="12" fill="#FFFFFF" stroke="#0969DA" stroke-width="2"/>
+<text x="218.0" y="254.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">Security / privacy</text><line x1="396" y1="248" x2="452" y2="248" stroke="#57606A" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="460" y="220" width="692" height="56" rx="12" fill="#FFFFFF" stroke="#D0D7DE" stroke-width="2"/>
+<text x="806.0" y="244.0" font-size="16" font-weight="600" fill="#1F2328" text-anchor="middle">Microsoft SDL / Secure Future Initiative + Building Secure and Reliable</text><text x="806.0" y="265.0" font-size="16" font-weight="600" fill="#1F2328" text-anchor="middle">Systems</text><rect x="48" y="292" width="340" height="56" rx="12" fill="#FFFFFF" stroke="#0969DA" stroke-width="2"/>
+<text x="218.0" y="326.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">Code quality / review</text><line x1="396" y1="320" x2="452" y2="320" stroke="#57606A" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="460" y="292" width="692" height="56" rx="12" fill="#FFFFFF" stroke="#D0D7DE" stroke-width="2"/>
+<text x="806.0" y="326.0" font-size="16" font-weight="600" fill="#1F2328" text-anchor="middle">Software Engineering at Google + Meta Infer-style static analysis</text><rect x="48" y="364" width="340" height="56" rx="12" fill="#FFFFFF" stroke="#0969DA" stroke-width="2"/>
+<text x="218.0" y="398.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">Check noise discipline</text><line x1="396" y1="392" x2="452" y2="392" stroke="#57606A" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="460" y="364" width="692" height="56" rx="12" fill="#FFFFFF" stroke="#D0D7DE" stroke-width="2"/>
+<text x="806.0" y="398.0" font-size="16" font-weight="600" fill="#1F2328" text-anchor="middle">Google Tricorder — not-useful feedback, probation, disable</text><rect x="48" y="436" width="340" height="56" rx="12" fill="#FFFFFF" stroke="#0969DA" stroke-width="2"/>
+<text x="218.0" y="470.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">Release / DevOps</text><line x1="396" y1="464" x2="452" y2="464" stroke="#57606A" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="460" y="436" width="692" height="56" rx="12" fill="#FFFFFF" stroke="#D0D7DE" stroke-width="2"/>
+<text x="806.0" y="470.0" font-size="16" font-weight="600" fill="#1F2328" text-anchor="middle">Meta tiered push · Amazon pipeline waves · Netflix Kayenta canary</text><rect x="48" y="508" width="340" height="56" rx="12" fill="#FFFFFF" stroke="#0969DA" stroke-width="2"/>
+<text x="218.0" y="542.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">Launch readiness</text><line x1="396" y1="536" x2="452" y2="536" stroke="#57606A" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="460" y="508" width="692" height="56" rx="12" fill="#FFFFFF" stroke="#D0D7DE" stroke-width="2"/>
+<text x="806.0" y="542.0" font-size="16" font-weight="600" fill="#1F2328" text-anchor="middle">Amazon ORR + Google launch coordination</text><text x="600.0" y="642" font-size="16" fill="#57606A" text-anchor="middle">Compared to published practices, not private code or scale. No affiliation or endorsement.</text>
+</svg>

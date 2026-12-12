@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>No single gate: the production conveyor</title>
+<rect x="1" y="1" width="1198" height="558" rx="16" fill="#FAFAFA" stroke="#D0D7DE"/>
+<text x="48" y="56" font-size="30" font-weight="700" fill="#1F2328">No single gate: the production conveyor</text>
+<text x="48" y="86" font-size="17" fill="#57606A">Checks at every joint — the pattern Google, Meta, Microsoft, Amazon and Netflix document</text>
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606A"/></marker></defs>
+<line x1="251" y1="192.0" x2="267" y2="192.0" stroke="#57606A" stroke-width="2.5" marker-end="url(#arr)"/>
+<line x1="475" y1="192.0" x2="491" y2="192.0" stroke="#57606A" stroke-width="2.5" marker-end="url(#arr)"/>
+<line x1="699" y1="192.0" x2="715" y2="192.0" stroke="#57606A" stroke-width="2.5" marker-end="url(#arr)"/>
+<line x1="923" y1="192.0" x2="939" y2="192.0" stroke="#57606A" stroke-width="2.5" marker-end="url(#arr)"/>
+<path d="M1044.0,247 L1044.0,294" stroke="#57606A" stroke-width="2.5" fill="none" marker-end="url(#arr)"/>
+<line x1="941" y1="352.0" x2="925" y2="352.0" stroke="#57606A" stroke-width="2.5" marker-end="url(#arr)"/>
+<line x1="717" y1="352.0" x2="701" y2="352.0" stroke="#57606A" stroke-width="2.5" marker-end="url(#arr)"/>
+<line x1="493" y1="352.0" x2="477" y2="352.0" stroke="#57606A" stroke-width="2.5" marker-end="url(#arr)"/>
+<path d="M268,352.0 L24,352.0 L24,192.0 L42,192.0" stroke="#1A7F37" stroke-width="2.5" fill="none" marker-end="url(#arr)"/>
+<text x="30" y="272.0" font-size="14" fill="#1A7F37" font-weight="600" transform="rotate(-90 30 272.0)" text-anchor="middle">loop: every failure adds a check</text>
+<rect x="48" y="140" width="200" height="104" rx="12" fill="#FFFFFF" stroke="#0969DA" stroke-width="2"/>
+<text x="148.0" y="198.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">Small diff</text><rect x="272" y="140" width="200" height="104" rx="12" fill="#FFFFFF" stroke="#0969DA" stroke-width="2"/>
+<text x="372.0" y="198.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">Mandatory review</text><rect x="496" y="140" width="200" height="104" rx="12" fill="#FFFFFF" stroke="#0969DA" stroke-width="2"/>
+<text x="596.0" y="188.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">Static analysis in</text><text x="596.0" y="209.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">review</text><rect x="720" y="140" width="200" height="104" rx="12" fill="#DAFBE1" stroke="#1A7F37" stroke-width="2"/>
+<text x="820.0" y="188.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">Presubmit / CI gate</text><text x="820.0" y="228" font-size="13.5" font-weight="400" fill="#57606A" text-anchor="middle">pqh runs here</text><rect x="944" y="140" width="200" height="104" rx="12" fill="#FFFFFF" stroke="#0969DA" stroke-width="2"/>
+<text x="1044.0" y="198.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">Trunk</text><rect x="944" y="300" width="200" height="104" rx="12" fill="#FFFFFF" stroke="#0969DA" stroke-width="2"/>
+<text x="1044.0" y="348.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">Tiered rollout behind</text><text x="1044.0" y="369.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">flags</text><rect x="720" y="300" width="200" height="104" rx="12" fill="#FFFFFF" stroke="#0969DA" stroke-width="2"/>
+<text x="820.0" y="348.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">Auto-rollback on</text><text x="820.0" y="369.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">alarms</text><rect x="496" y="300" width="200" height="104" rx="12" fill="#FFFFFF" stroke="#0969DA" stroke-width="2"/>
+<text x="596.0" y="348.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">SLO / incident</text><text x="596.0" y="369.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">feedback</text><rect x="272" y="300" width="200" height="104" rx="12" fill="#FFFFFF" stroke="#8250DF" stroke-width="2"/>
+<text x="372.0" y="348.0" font-size="17" font-weight="600" fill="#1F2328" text-anchor="middle">New check added</text><text x="372.0" y="388" font-size="13.5" font-weight="400" fill="#57606A" text-anchor="middle">failure becomes a check</text><text x="600.0" y="524" font-size="18" font-weight="600" fill="#1F2328" text-anchor="middle">Deterministic checks block. The model explains and fixes — it never certifies its own work.</text>
+</svg>
