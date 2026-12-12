@@ -28,7 +28,7 @@ jobs:
       # Actions are SHA-pinned (supply-chain); the comment names the
       # major tag the SHA was resolved from. Dependabot proposes bumps.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26"
           # No go.sum (standard library only), so setup-go caching has
