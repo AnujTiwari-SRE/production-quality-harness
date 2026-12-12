@@ -2,6 +2,8 @@ package check
 
 import (
 	"bufio"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
@@ -178,6 +180,12 @@ func (s *scanner) scanLineForSecrets(rel string, lines []string, i int, line, lo
 			if p.name == "JWT" && (isTestContext(rel) || isCommentLine(line)) {
 				sev, title = finding.SeverityInfo, "JWT in test/fixture context (downgraded, not blocking)"
 			}
+			if p.name == "JWT" && isSupabaseDemoJWT(token) {
+				// Supabase local-dev demo keys (iss=supabase-demo)
+				// are documented public defaults for the local
+				// stack, shipped in every starter's .env.development.
+				sev, title = finding.SeverityInfo, "Supabase local demo JWT (downgraded, not blocking)"
+			}
 			s.addPath("PQH-SEC-001", sev,
 				title, rel,
 				fmt.Sprintf("%s:%d matches %s pattern (value redacted)", rel, i+1, p.name),
@@ -278,6 +286,9 @@ func (s *scanner) scanLineForSecrets(rel string, lines []string, i int, line, lo
 	if strings.HasPrefix(value, "https://") || strings.HasPrefix(value, "http://") {
 		return // a URL (tokenUrl etc.), not a credential; URL passwords are provider-scanned above
 	}
+	if strings.HasPrefix(value, "/") {
+		return // a route path (passwordReset: '/auth/password-reset'), not a credential
+	}
 	if strings.ContainsAny(value, "[](){}*+?|\\") {
 		return // regex/pattern literal, not a credential value
 	}
@@ -309,6 +320,24 @@ func (s *scanner) scanLineForSecrets(rel string, lines []string, i int, line, lo
 		fmt.Sprintf("%s:%d matches hardcoded credential assignment pattern (value redacted)", rel, i+1),
 		remediation,
 		"Microsoft SDL / Engineering Playbook: credential scanning")
+}
+
+// isSupabaseDemoJWT: the JWT payload issuer is supabase-demo — the
+// documented public local-development keys. A real project JWT has a
+// different issuer and stays critical.
+func isSupabaseDemoJWT(token string) bool {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return false
+	}
+	var claims struct {
+		Iss string `json:"iss"`
+	}
+	return json.Unmarshal(payload, &claims) == nil && claims.Iss == "supabase-demo"
 }
 
 // isPlaceholderToken: the matched token itself is a documented
@@ -761,7 +790,7 @@ func contentHasProviderSecret(content string) bool {
 		for _, p := range providerPatterns {
 			for _, loc := range p.re.FindAllStringIndex(line, -1) {
 				token := line[loc[0]:loc[1]]
-				if !isPlaceholderToken(token) && hasTokenBoundary(line, loc) {
+				if !isPlaceholderToken(token) && hasTokenBoundary(line, loc) && !isSupabaseDemoJWT(token) {
 					return true
 				}
 			}

@@ -102,3 +102,68 @@ anchors, and auth enforced in separate middleware files can evade
 or misattribute. SEC-009/010 remain heuristics. Example-collection
 repos (awesome-compose) will always FAIL — their defaults are the
 finding. No live probing was run against these repos.
+
+## Indie / AI-built calibration (2026-12-12, logic version 9)
+
+Second set: 8 small public indie/starter repos (Next.js+Supabase,
+FastAPI), shallow clones, `public` + `paid` + paid `--audit-deps`
+(live OSV). Provenance: node/v0-askma states it was built with
+Gemini/v0/Supabase; the rest are indie/small-team starters —
+AI-built provenance unverified, labelled as such. Catalogue
+`29cbc13ecf2c5c53` after fixes below.
+
+| Repo | Stars | Commit | Public | Paid | Paid + audit-deps |
+| --- | ---: | --- | --- | --- | --- |
+| makerkit/nextjs-saas-starter-kit-lite | 468 | 9ff430d | PASS WITH FIXES 96 | FAIL 74 | FAIL (17 high, all REL-007 CVEs) |
+| adrianhajdin/saas-app | 448 | c641282 | FAIL 74 | FAIL 74 | FAIL (50 REL-007 high) |
+| Razikus/supabase-nextjs-template | 317 | d519bf1 | FAIL 74 | FAIL 74 | FAIL (45 REL-007 high) |
+| michaeltroya/supa-next-starter | 372 | dc1c842 | FAIL 74 | FAIL 74 | FAIL (2 REL-007 high) |
+| AtticusZeller/fastapi_supabase_template | 352 | 1acfbe3 | FAIL 60 | FAIL 60 | FAIL (17 REL-007 high, uv.lock UNKNOWN) |
+| aliseyedi01/FastAPI-Ecommerce-API | 110 | 5aff219 | FAIL 74 | FAIL 74 | FAIL (12 REL-007 high) |
+| node/v0-askma | 1 | b3f014d | FAIL 74 | FAIL 74 | FAIL (12 REL-007 high) |
+| devkiran/NextAPI | 151 | 58ba853 | FAIL 74 | FAIL 74 | FAIL (33 REL-007 high) |
+
+FAIL 74 = one high (no tests COR-003 or RLS hint SEC-007) plus
+mediums; paid blocks on mediums by design. `--audit-deps` found
+real OSV vulnerabilities in every repo (188 REL-007 high total) —
+stale starter dependencies are the dominant real risk in this set,
+not secrets. AtticusZeller's uv.lock yielded no parseable
+dependencies: UNKNOWN, never a silent pass.
+
+### Heuristic audit (SEC-009/010/011)
+
+Zero SEC-009/010/011 findings on all 8 repos, before and after
+fixes. That is partly correct (starters guard mutations via
+middleware/server actions, which SEC-009 does not parse — a scope
+limit, stated) and partly absence of evidence: this set cannot
+measure heuristic recall. Precision on fired heuristics is
+undefined here (0 fired); no false positives from them either.
+
+### False positives fixed (each with regression tests)
+
+Before fixes: 9 critical across the set; after: 1.
+
+- SEC-001: route-path assignments (`passwordReset:
+  '/auth/password-reset'`, Makerkit ×2) are not credentials.
+- SEC-001/002: Supabase local demo JWTs (`iss=supabase-demo`,
+  documented public local-stack defaults in `.env.development`/
+  `.env.test`/tooling, Makerkit ×3) are info; a real project
+  service-role JWT stays critical even in `.env.test`.
+- SEC-008: `NEXT_PUBLIC_AUTH_PASSWORD=true` is a boolean feature
+  flag (Makerkit ×2), and `NEXT_PUBLIC_VAPI_WEB_TOKEN` is a public
+  client token by design (saas-app); a real value or service-role
+  name stays critical.
+
+Remaining critical: AtticusZeller committed `.env` with short
+template-default secret values — kept blocking (shipping default
+superuser/DB passwords is the finding). Remaining highs are
+COR-003 (no tests ×4) and SEC-007 RLS hints (×3), both labelled
+hints/warnings, plus SEC-005 `.gitignore` without `.env` pattern.
+
+### Honest limits (this set)
+
+Starters/templates, not deployed vibe-coded products; only one
+repo has verified AI-built provenance. SEC-009 does not parse
+Next.js server actions, where much indie mutation code now lives.
+OSV counts depend on audit date and include transitive/dev
+dependencies. Sample size 8.

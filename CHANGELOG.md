@@ -6,7 +6,14 @@ begin.
 
 ## [Unreleased]
 
-Polish (logic version 8, catalogue hash `810da02b84426984`):
+Polish (logic version 9, catalogue hash `29cbc13ecf2c5c53`):
+
+- **Indie/AI-built calibration** (8 repos, docs/CALIBRATION.md):
+  route-path assignments (`passwordReset: '/auth/...'`) are not
+  credential findings; Supabase local demo JWTs (`iss=supabase-demo`)
+  are info, real project JWTs stay critical; boolean
+  `NEXT_PUBLIC_AUTH_PASSWORD=true` feature flags and public
+  `*_WEB_TOKEN` client tokens are not SEC-008 criticals.
 
 - **UTF-16 BOM decoding**: UTF-16 LE/BE text files (common for
   Windows-generated `types_db.ts` from `supabase gen types`) are

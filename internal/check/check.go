@@ -33,7 +33,7 @@ var ToolVersion = "0.5.0"
 // changes, so a PASS cannot silently change meaning. The hash proves
 // which catalogue+logic version ran; it does not prove the binary
 // was built from unmodified source.
-const LogicVersion = "8"
+const LogicVersion = "9"
 
 // Config is the optional project config at .pqh/config.json.
 type Config struct {
@@ -846,7 +846,7 @@ func envSecretKeys(content string) []string {
 		} else if idx := strings.Index(value, " #"); idx >= 0 {
 			value = strings.TrimSpace(value[:idx])
 		}
-		if value == "" || dummyValue(value) || placeholderValueRe.MatchString(value) || placeholderishValue(value) {
+		if value == "" || dummyValue(value) || placeholderValueRe.MatchString(value) || placeholderishValue(value) || isSupabaseDemoJWT(value) {
 			continue
 		}
 		// A URL password for a loopback host is local-dev config,
@@ -1470,9 +1470,23 @@ var nextPublicNameRe = regexp.MustCompile(`(?i)NEXT_PUBLIC_[A-Z0-9_]+`)
 // are public by design), SUPPORT_EMAIL, TERMS_OF_SERVICE_URL (the old
 // any-line "service" match) etc. are public by design: no finding.
 func privilegedNextPublicName(content string) (string, bool) {
-	for _, name := range nextPublicNameRe.FindAllString(content, -1) {
-		upper := strings.ToUpper(name)
-		if isPrivilegedPublicName(upper) {
+	for _, line := range strings.Split(content, "\n") {
+		for _, name := range nextPublicNameRe.FindAllString(line, -1) {
+			upper := strings.ToUpper(name)
+			if !isPrivilegedPublicName(upper) {
+				continue
+			}
+			// Boolean feature flag, not a credential value:
+			// NEXT_PUBLIC_AUTH_PASSWORD=true or === 'true' toggles
+			// password auth on/off (Makerkit calibration).
+			rest := line[strings.Index(strings.ToUpper(line), upper)+len(upper):]
+			rest = strings.TrimSpace(rest)
+			if strings.HasPrefix(rest, "=== 'true'") || strings.HasPrefix(rest, `=== "true"`) ||
+				strings.HasPrefix(rest, "=== 'false'") || strings.HasPrefix(rest, `=== "false"`) ||
+				strings.HasPrefix(rest, "== 'true'") || strings.HasPrefix(rest, "== 'false'") ||
+				rest == "=true" || rest == "=false" || strings.HasPrefix(rest, "= true") || strings.HasPrefix(rest, "= false") {
+				continue
+			}
 			return upper, true
 		}
 	}
@@ -1511,6 +1525,11 @@ func isPrivilegedPublicName(upper string) bool {
 				return true
 			}
 		case "PASSWORD", "TOKEN":
+			// *_WEB_TOKEN (Vapi etc.) is a public client token by
+			// design, like a publishable key.
+			if part == "TOKEN" && i > 0 && (rest[i-1] == "WEB" || rest[i-1] == "PUBLIC") {
+				continue
+			}
 			switch next {
 			case "", "KEY", "SECRET", "VALUE", "HASH", "CREDENTIAL":
 				return true
