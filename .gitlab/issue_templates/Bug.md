@@ -3,7 +3,8 @@
 
 ## pqh version and catalogue hash
 
-<!-- Output of `./pqh version` and the hash from `./pqh catalogue` -->
+<!-- Output of `pqh version` (e.g. pqh 0.3.0; the printed version is
+     the source of truth) and the hash from `pqh catalogue` -->
 
 ## Host and profile
 

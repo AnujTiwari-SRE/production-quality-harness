@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AnujTiwari-SRE/production-quality-harness/internal/finding"
 )
@@ -67,7 +68,7 @@ func TestExceptionsRequireReason(t *testing.T) {
 	}
 	write("README.md", strings.Repeat("A documented fixture project. ", 20))
 	write(".gitignore", ".env\nnode_modules/\n")
-	write(".github/workflows/ci.yml", "name: ci\n")
+	write(".github/workflows/ci.yml", "name: ci\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps: [{run: go test ./...}]\n")
 	write("main_test.go", "package main\n")
 
 	// No CI finding exists here; use the missing-tests path instead:
@@ -88,7 +89,8 @@ func TestExceptionsRequireReason(t *testing.T) {
 		t.Errorf("unexplained exception must not suppress the finding; got %+v", report.Findings)
 	}
 
-	write(".pqh/config.json", `{"profile":"public","suppressions":[{"id":"PQH-COR-003","reason":"throwaway spike, deleted after demo","expires":"2099-01-01"}]}`)
+	expiry := time.Now().UTC().AddDate(0, 0, 30).Format("2006-01-02")
+	write(".pqh/config.json", `{"profile":"public","suppressions":[{"id":"PQH-COR-003","reason":"throwaway spike, deleted after demo","owner":"anuj","expires":"`+expiry+`"}]}`)
 	report, err = Run(dir, "")
 	if err != nil {
 		t.Fatal(err)

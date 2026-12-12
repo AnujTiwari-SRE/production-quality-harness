@@ -1,9 +1,14 @@
 image: golang:1.26
 
-pipelines:
-  default:
-    - step:
+definitions:
+  caches:
+    gobuild: ~/.cache/go-build
+  steps:
+    - step: &test
         name: test
+        max-time: 15
+        caches:
+          - gobuild
         script:
           - |
             unformatted="$(gofmt -l .)"
@@ -15,3 +20,17 @@ pipelines:
           - go vet ./...
           - go build ./...
           - go test ./...
+          # Self-gate (paid profile). Build OUTSIDE the tree: a pqh
+          # binary inside the checkout is itself scanned and fails its
+          # own gate.
+          - go build -o /tmp/pqh ./cmd/pqh
+          - /tmp/pqh check . --profile paid
+
+pipelines:
+  default:
+    - step: *test
+  # Pull-request builds run the same gate; without this block PRs get
+  # no pipeline at all (default only covers branch pushes).
+  pull-requests:
+    "**":
+      - step: *test

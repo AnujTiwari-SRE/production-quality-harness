@@ -5,10 +5,12 @@
 package check
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -20,8 +22,17 @@ import (
 	"github.com/AnujTiwari-SRE/production-quality-harness/internal/finding"
 )
 
-// ToolVersion is reported in every report.
-const ToolVersion = "0.2.0"
+// ToolVersion is reported in every report. It is a var so release
+// builds can stamp it from the tag:
+// -ldflags "-X github.com/AnujTiwari-SRE/production-quality-harness/internal/check.ToolVersion=X.Y.Z"
+var ToolVersion = "0.3.0"
+
+// LogicVersion versions detection logic itself. It is folded into
+// CatalogueHash and MUST be bumped whenever detection behaviour
+// changes, so a PASS cannot silently change meaning. The hash proves
+// which catalogue+logic version ran; it does not prove the binary
+// was built from unmodified source.
+const LogicVersion = "3"
 
 // Config is the optional project config at .pqh/config.json.
 type Config struct {
@@ -37,20 +48,26 @@ func (c Config) AllSuppressions() []Exception {
 	return append(append([]Exception{}, c.Suppressions...), c.Exceptions...)
 }
 
-// Exception suppresses findings with a matching ID (and, when Path is
-// set, evidence containing Path). Reason and Expires (YYYY-MM-DD) are
-// both required: an unexplained or permanent suppression is not applied
-// and is itself reported. An expired suppression stops applying and the
-// finding returns — suppressions are time-boxed, never forever.
+// Exception suppresses findings with a matching ID; Path, when set,
+// is a prefix match against the finding's file path (never a
+// substring of the evidence). Reason, Owner, and Expires
+// (YYYY-MM-DD, at most 90 days out) are all required. Critical
+// secret/auth checks (SEC-001/002/008) cannot be suppressed at the
+// paid profile at all; at prototype/public they additionally require
+// a Path. An invalid or expired suppression is not applied and is
+// itself reported. Never paste a secret value into Reason.
 type Exception struct {
 	ID      string `json:"id"`
 	Path    string `json:"path"`
 	Reason  string `json:"reason"`
+	Owner   string `json:"owner"`
 	Expires string `json:"expires"`
 }
 
-// CheckInfo describes one catalogue check. The catalogue is the gate's
-// contract: its hash is stamped on every verdict.
+// CheckInfo describes one catalogue check. Severity is the ceiling:
+// calibration may emit a finding below it (e.g. SEC-001 info in test
+// context), never above it. The catalogue is the gate's contract:
+// its hash (including LogicVersion) is stamped on every verdict.
 type CheckInfo struct {
 	ID       string
 	Domain   string
@@ -88,12 +105,14 @@ func Catalogue() []CheckInfo {
 		{"PQH-PERF-001", "performance-cost", m, "Very large file in the tree"},
 		{"PQH-CONFIG-001", "architecture-quality", m, "Project config is unreadable"},
 		{"PQH-CONFIG-002", "architecture-quality", m, "Suppression invalid or expired"},
+		{"PQH-SCAN-001", "reliability-ops", h, "Part of the tree could not be scanned (UNKNOWN)"},
 	}
 }
 
 // CatalogueHash is a stable digest of the check catalogue.
 func CatalogueHash() string {
 	var b strings.Builder
+	fmt.Fprintf(&b, "logic|%s\n", LogicVersion)
 	for _, c := range Catalogue() {
 		fmt.Fprintf(&b, "%s|%s|%s|%s\n", c.ID, c.Domain, c.Severity, c.Title)
 	}
@@ -101,11 +120,25 @@ func CatalogueHash() string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
+// skipDirs are not content-scanned but are reported in
+// Report.SkippedDirs — never silent. providerScanDirs (dist, build,
+// nested testdata) ship or seed fixtures, so they still get a
+// provider-pattern scan even though assignments there are noise.
 var skipDirs = map[string]bool{
-	".git": true, "node_modules": true, "vendor": true, "dist": true,
-	"build": true, ".next": true, "coverage": true, "__pycache__": true,
+	".git": true, "node_modules": true, "vendor": true,
+	".next": true, "coverage": true, "__pycache__": true,
 	".venv": true, "target": true,
 }
+
+var providerScanDirs = map[string]bool{"dist": true, "build": true, "testdata": true}
+
+var catalogueByID = func() map[string]CheckInfo {
+	m := map[string]CheckInfo{}
+	for _, c := range Catalogue() {
+		m[c.ID] = c
+	}
+	return m
+}()
 
 const maxScanBytes = 1 << 20 // 1 MiB of text per file is plenty for v0
 
@@ -115,13 +148,19 @@ type fileInfo struct {
 }
 
 type scanner struct {
-	root     string
-	files    []fileInfo
-	byRel    map[string]bool
-	findings []finding.Finding
-	unknowns []finding.Unknown
-	todo     int
-	envRefs  bool
+	root          string
+	files         []fileInfo
+	providerFiles []fileInfo
+	skippedDirs   []string
+	filesSeen     int
+	scanned       int
+	unscanned     int
+	byRel         map[string]bool
+	findings      []finding.Finding
+	unknowns      []finding.Unknown
+	todo          int
+	envRefs       bool
+	cache         map[string]cachedRead
 	// envSecretCommitted: a committed env file held secret-like values.
 	envSecretCommitted bool
 	pkg                *packageJSON
@@ -129,17 +168,41 @@ type scanner struct {
 	pkgDone            bool
 }
 
+// add emits a finding through the catalogue registry: domain comes
+// from the catalogue (single source), severity is capped at the
+// catalogue ceiling, and an unknown ID is a programming error made
+// visible as a CONFIG finding rather than silently emitted.
 func (s *scanner) add(id, domain string, sev finding.Severity, title, evidence, remediation, source string) {
+	s.addPath(id, sev, title, "", evidence, remediation, source)
+}
+
+func (s *scanner) addPath(id string, sev finding.Severity, title, path, evidence, remediation, source string) {
+	info, known := catalogueByID[id]
+	domain := "architecture-quality"
+	if known {
+		domain = info.Domain
+		if sev.Rank() > info.Severity.Rank() {
+			sev = info.Severity
+		}
+	} else {
+		title = "Internal: uncatalogued check " + id + ": " + title
+	}
+	repro := "pqh check <path> --json  # finding " + id
+	if path != "" {
+		repro = "pqh check <path> --json  # " + id + " at " + path
+	}
 	s.findings = append(s.findings, finding.Finding{
-		ID: id, Domain: domain, Severity: sev, Title: title,
+		ID: id, Domain: domain, Severity: sev, Title: title, Path: path,
 		Evidence: evidence, Remediation: remediation, Source: source,
-		Reproduction: "pqh check <path> --json  # finding " + id,
+		Reproduction: repro,
 		Origin:       "deterministic",
 	})
 }
 
 // Run checks the tree at root under the given profile. A zero profile
-// means: use .pqh/config.json if present, else the public profile.
+// means: use .pqh/config.json if it raises strictness, else public.
+// Repo config can never lower strictness below the public floor (S6):
+// the audited tree does not get to choose an easier gate.
 func Run(root string, profile finding.Profile) (*finding.Report, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -154,25 +217,46 @@ func Run(root string, profile finding.Profile) (*finding.Report, error) {
 	}
 
 	cfg, cfgErr := loadConfig(abs)
+	// Config profile is always validated, even when --profile wins.
+	var cfgProfile finding.Profile
+	if cfg.Profile != "" {
+		p, err := finding.ParseProfile(cfg.Profile)
+		if err != nil {
+			return nil, fmt.Errorf(".pqh/config.json: %w", err)
+		}
+		cfgProfile = p
+	}
+	profileSource := "flag"
 	if profile == "" {
 		profile = finding.ProfilePublic
-		if cfg.Profile != "" {
-			p, err := finding.ParseProfile(cfg.Profile)
-			if err != nil {
-				return nil, fmt.Errorf(".pqh/config.json: %w", err)
+		profileSource = "default"
+		if cfgProfile != "" {
+			if profileRank(cfgProfile) > profileRank(finding.ProfilePublic) {
+				profile = cfgProfile
+				profileSource = "config"
+			} else if cfgProfile != finding.ProfilePublic {
+				profileSource = "default-floor"
+			} else {
+				profileSource = "config"
 			}
-			profile = p
 		}
 	}
 
-	s := &scanner{root: abs, byRel: map[string]bool{}}
+	s := &scanner{root: abs, byRel: map[string]bool{}, cache: map[string]cachedRead{}}
 	if err := s.walk(); err != nil {
 		return nil, err
 	}
 	if cfgErr != nil {
 		s.add("PQH-CONFIG-001", "architecture-quality", finding.SeverityMedium,
 			"Project config is unreadable", cfgErr.Error(),
-			"Fix .pqh/config.json so profile and exceptions are explicit.",
+			"Fix .pqh/config.json so profile and exceptions are explicit. Unknown fields are rejected.",
+			"docs/ARCHITECTURE.md (project profile)")
+	}
+	if profileSource == "default-floor" {
+		s.add("PQH-CONFIG-001", "architecture-quality", finding.SeverityInfo,
+			"Config profile below public floor ignored",
+			".pqh/config.json requests profile "+string(cfgProfile)+"; repo config may only raise strictness, so public was used",
+			"Pass --profile explicitly for a prototype run; CI should always pass --profile explicitly.",
 			"docs/ARCHITECTURE.md (project profile)")
 	}
 
@@ -183,23 +267,35 @@ func Run(root string, profile finding.Profile) (*finding.Report, error) {
 	s.checkCI()
 	s.checkReadme()
 	s.checkGitignore()
-	s.checkDockerfile()
+	s.checkDockerfiles()
 	s.checkLargeFiles()
 	s.checkTodoDensity()
 	s.checkSupabaseHints()
-	if len(s.files) == 0 {
+	if len(s.files) == 0 && len(s.providerFiles) == 0 {
 		s.unknowns = append(s.unknowns, finding.Unknown{
 			CheckID: "PQH-SCAN-001",
 			Reason:  "no files found in target tree; nothing could be verified",
 		})
 	}
+	sort.Strings(s.skippedDirs)
 
-	findings, excepted := applyExceptions(s.findings, cfg.AllSuppressions(), s)
+	findings, excepted := applyExceptions(s.findings, cfg.AllSuppressions(), s, profile)
 	sortFindings(findings)
 
 	counts := map[finding.Severity]int{}
 	for _, f := range findings {
 		counts[f.Severity]++
+	}
+	verdict := finding.VerdictForReport(findings, s.unknowns, len(excepted), profile)
+	emitted, omitted := capFindings(findings, 50)
+	if s.unknowns == nil {
+		s.unknowns = []finding.Unknown{}
+	}
+	if excepted == nil {
+		excepted = []finding.ExceptedFinding{}
+	}
+	if s.skippedDirs == nil {
+		s.skippedDirs = []string{}
 	}
 	return &finding.Report{
 		SchemaVersion:   finding.SchemaVersion,
@@ -208,75 +304,152 @@ func Run(root string, profile finding.Profile) (*finding.Report, error) {
 		GateVersion:     ToolVersion,
 		CatalogueHash:   CatalogueHash(),
 		Profile:         profile,
+		ProfileSource:   profileSource,
 		Target:          root,
-		Verdict:         finding.VerdictForReport(findings, s.unknowns, len(excepted), profile),
-		Score:           finding.ScoreFor(findings),
-		ScannedFiles:    len(s.files),
+		Verdict:         verdict,
+		Score:           finding.ScoreForReport(findings, s.unknowns, len(excepted), verdict),
+		ScannedFiles:    s.scanned,
+		FilesSeen:       s.filesSeen,
+		SkippedDirs:     s.skippedDirs,
+		UnscannedFiles:  s.unscanned,
 		Counts:          counts,
-		Findings:        findings,
+		Findings:        emitted,
 		Excepted:        excepted,
 		SuppressedCount: len(excepted),
 		Unknowns:        s.unknowns,
+		FindingsOmitted: omitted,
 	}, nil
+}
+
+func profileRank(p finding.Profile) int {
+	switch p {
+	case finding.ProfilePrototype:
+		return 0
+	case finding.ProfilePaid:
+		return 2
+	default:
+		return 1
+	}
+}
+
+// capFindings limits emitted findings per check ID (first N after
+// sorting) while Counts stay truthful; omitted counts are reported.
+func capFindings(findings []finding.Finding, perCheck int) ([]finding.Finding, map[string]int) {
+	seen := map[string]int{}
+	var emitted []finding.Finding
+	var omitted map[string]int
+	for _, f := range findings {
+		seen[f.ID]++
+		if seen[f.ID] > perCheck {
+			if omitted == nil {
+				omitted = map[string]int{}
+			}
+			omitted[f.ID]++
+			continue
+		}
+		emitted = append(emitted, f)
+	}
+	if emitted == nil {
+		emitted = []finding.Finding{}
+	}
+	return emitted, omitted
 }
 
 func loadConfig(root string) (Config, error) {
 	var cfg Config
-	data, err := os.ReadFile(filepath.Join(root, ".pqh", "config.json"))
+	f, err := os.Open(filepath.Join(root, ".pqh", "config.json"))
 	if os.IsNotExist(err) {
 		return cfg, nil
 	}
 	if err != nil {
 		return cfg, err
 	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return cfg, fmt.Errorf(".pqh/config.json: %w", err)
+	defer f.Close()
+	dec := json.NewDecoder(io.LimitReader(f, 1<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		return Config{}, fmt.Errorf(".pqh/config.json: %w", err)
 	}
 	return cfg, nil
 }
 
-func applyExceptions(findings []finding.Finding, exceptions []Exception, s *scanner) ([]finding.Finding, []finding.ExceptedFinding) {
-	now := time.Now().UTC()
-	var kept []finding.Finding
-	var excepted []finding.ExceptedFinding
-	reported := map[string]bool{}
+var unsuppressableAtPaid = map[string]bool{
+	"PQH-SEC-001": true, "PQH-SEC-002": true, "PQH-SEC-008": true,
+}
+
+const maxSuppressionDays = 90
+
+// applyExceptions validates every suppression up front (invalid ones
+// are reported even if they match nothing), then applies the valid
+// ones. Config findings themselves are never suppressible.
+func applyExceptions(findings []finding.Finding, exceptions []Exception, s *scanner, profile finding.Profile) ([]finding.Finding, []finding.ExceptedFinding) {
+	now := time.Now().UTC().Truncate(24 * time.Hour)
 	reportInvalid := func(ex Exception, why string) {
-		key := ex.ID + "|" + why
-		if reported[key] {
-			return
-		}
-		reported[key] = true
 		s.add("PQH-CONFIG-002", "architecture-quality", finding.SeverityMedium,
 			"Suppression invalid or expired, not applied",
 			fmt.Sprintf(".pqh/config.json suppression for %s: %s", ex.ID, why),
-			"Suppressions need a reason and a future expiry date (YYYY-MM-DD). Fix the underlying finding, or renew the suppression deliberately with a new reason and date.",
+			"Suppressions need reason, owner, and an expiry at most 90 days out. Critical secret/auth checks cannot be suppressed at paid; elsewhere they need a path prefix. Fix the finding, or renew deliberately.",
 			"docs/ARCHITECTURE.md (anti-weakening: suppressions are time-boxed)")
 	}
+	var valid []Exception
+	for _, ex := range exceptions {
+		info, known := catalogueByID[ex.ID]
+		switch {
+		case !known:
+			reportInvalid(ex, "unknown check id (not in catalogue)")
+		case strings.TrimSpace(ex.Reason) == "":
+			reportInvalid(ex, "no reason recorded")
+		case strings.TrimSpace(ex.Owner) == "":
+			reportInvalid(ex, "no owner recorded")
+		default:
+			expiry, err := time.Parse("2006-01-02", strings.TrimSpace(ex.Expires))
+			switch {
+			case err != nil:
+				reportInvalid(ex, "expires missing or not YYYY-MM-DD")
+			case expiry.Before(now):
+				reportInvalid(ex, "expired on "+ex.Expires+"; the finding has returned")
+			case expiry.After(now.AddDate(0, 0, maxSuppressionDays)):
+				reportInvalid(ex, "expires more than 90 days out; suppressions are time-boxed")
+			case profile == finding.ProfilePaid && unsuppressableAtPaid[ex.ID]:
+				reportInvalid(ex, "critical secret/auth checks cannot be suppressed at the paid profile")
+			case info.Severity == finding.SeverityCritical && strings.TrimSpace(ex.Path) == "":
+				reportInvalid(ex, "suppressing a critical check requires a path prefix")
+			default:
+				valid = append(valid, ex)
+			}
+		}
+	}
+	used := make([]bool, len(valid))
+	var kept []finding.Finding
+	var excepted []finding.ExceptedFinding
 	for _, f := range findings {
 		matched := false
-		for _, ex := range exceptions {
-			if ex.ID != f.ID || (ex.Path != "" && !strings.Contains(f.Evidence, ex.Path)) {
-				continue
+		if f.ID != "PQH-CONFIG-001" && f.ID != "PQH-CONFIG-002" {
+			for i, ex := range valid {
+				if ex.ID != f.ID {
+					continue
+				}
+				if ex.Path != "" && !strings.HasPrefix(f.Path, ex.Path) {
+					continue
+				}
+				excepted = append(excepted, finding.ExceptedFinding{
+					Finding: f, Reason: ex.Reason, Owner: ex.Owner, Expires: ex.Expires})
+				used[i] = true
+				matched = true
+				break
 			}
-			if strings.TrimSpace(ex.Reason) == "" {
-				reportInvalid(ex, "no reason recorded")
-				continue
-			}
-			expiry, err := time.Parse("2006-01-02", strings.TrimSpace(ex.Expires))
-			if err != nil {
-				reportInvalid(ex, "expires missing or not YYYY-MM-DD")
-				continue
-			}
-			if expiry.Before(now.Truncate(24 * time.Hour)) {
-				reportInvalid(ex, "expired on "+ex.Expires+"; the finding has returned")
-				continue
-			}
-			excepted = append(excepted, finding.ExceptedFinding{Finding: f, Reason: ex.Reason, Expires: ex.Expires})
-			matched = true
-			break
 		}
 		if !matched {
 			kept = append(kept, f)
+		}
+	}
+	for i, ex := range valid {
+		if !used[i] {
+			s.add("PQH-CONFIG-002", "architecture-quality", finding.SeverityMedium,
+				"Suppression matches no finding",
+				fmt.Sprintf(".pqh/config.json suppression for %s (path %q) matched nothing; stale suppressions hide future findings", ex.ID, ex.Path),
+				"Remove suppressions whose finding is gone; re-add deliberately if it returns.",
+				"docs/ARCHITECTURE.md (anti-weakening: suppressions are time-boxed)")
 		}
 	}
 	// Config findings added during suppression processing join the report.
@@ -292,43 +465,159 @@ func applyExceptions(findings []finding.Finding, exceptions []Exception, s *scan
 func (s *scanner) walk() error {
 	return filepath.WalkDir(s.root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			rel, _ := filepath.Rel(s.root, path)
+			s.unknowns = append(s.unknowns, finding.Unknown{
+				CheckID: "PQH-SCAN-001",
+				Reason:  filepath.ToSlash(rel) + " could not be walked: " + err.Error(),
+			})
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		rel, err := filepath.Rel(s.root, path)
 		if err != nil {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
+		if rel == "." {
+			return nil
+		}
+		// Symlinks are never followed (S7): a symlinked dir could
+		// hide code or escape the tree; a symlinked file could read
+		// outside the root. Recorded as UNKNOWN, documented.
+		if d.Type()&fs.ModeSymlink != 0 {
+			s.unknowns = append(s.unknowns, finding.Unknown{
+				CheckID: "PQH-SCAN-001",
+				Reason:  rel + " is a symlink; symlinks are not followed, so its content was not scanned",
+			})
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if d.IsDir() {
-			// Nested testdata holds fixtures (often deliberately bad);
-			// scanning the fixture itself still works because then it
-			// is the root, not a nested directory.
-			if rel != "." && (skipDirs[d.Name()] || d.Name() == "testdata") {
+			if skipDirs[d.Name()] {
+				s.skippedDirs = append(s.skippedDirs, rel)
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
-			return err
+			s.unknowns = append(s.unknowns, finding.Unknown{
+				CheckID: "PQH-SCAN-001",
+				Reason:  rel + " could not be stat'ed; not scanned",
+			})
+			return nil
 		}
-		s.files = append(s.files, fileInfo{rel: rel, size: info.Size()})
+		if !info.Mode().IsRegular() {
+			s.unknowns = append(s.unknowns, finding.Unknown{
+				CheckID: "PQH-SCAN-001",
+				Reason:  rel + " is not a regular file; not scanned",
+			})
+			return nil
+		}
+		s.filesSeen++
+		fi := fileInfo{rel: rel, size: info.Size()}
+		if inProviderScanDir(rel) {
+			s.providerFiles = append(s.providerFiles, fi)
+			return nil
+		}
+		s.files = append(s.files, fi)
 		s.byRel[rel] = true
 		return nil
 	})
 }
 
-func (s *scanner) read(rel string) (string, bool) {
-	data, err := os.ReadFile(filepath.Join(s.root, filepath.FromSlash(rel)))
-	if err != nil || len(data) > maxScanBytes {
-		return "", false
-	}
-	for _, b := range data {
-		if b == 0 {
-			return "", false // binary
+// inProviderScanDir: any path segment is dist/build/testdata. The
+// root itself being such a dir still scans normally because segments
+// are relative to the root.
+func inProviderScanDir(rel string) bool {
+	parts := strings.Split(rel, "/")
+	for _, seg := range parts[:len(parts)-1] {
+		if providerScanDirs[seg] {
+			return true
 		}
 	}
-	return string(data), true
+	return false
+}
+
+type readState int
+
+const (
+	readOK readState = iota
+	readBinary
+	readTooLarge
+	readUnreadable
+)
+
+type cachedRead struct {
+	content string
+	state   readState
+}
+
+// readState reads a file once (cached), stat-first via the walk's
+// size, capped with LimitReader so a growing file or FIFO can never
+// hang or exhaust memory (S7).
+func (s *scanner) readState(rel string) (string, readState) {
+	if c, ok := s.cache[rel]; ok {
+		return c.content, c.state
+	}
+	var result cachedRead
+	f, err := os.Open(filepath.Join(s.root, filepath.FromSlash(rel)))
+	if err != nil {
+		result = cachedRead{state: readUnreadable}
+		s.cache[rel] = result
+		return result.content, result.state
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		result = cachedRead{state: readUnreadable}
+		s.cache[rel] = result
+		return result.content, result.state
+	}
+	if info.Size() > maxScanBytes {
+		result = cachedRead{state: readTooLarge}
+		s.cache[rel] = result
+		return result.content, result.state
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxScanBytes+1))
+	switch {
+	case err != nil:
+		result = cachedRead{state: readUnreadable}
+	case len(data) > maxScanBytes:
+		result = cachedRead{state: readTooLarge}
+	case bytes.IndexByte(data, 0) >= 0:
+		result = cachedRead{state: readBinary}
+	default:
+		result = cachedRead{content: string(data), state: readOK}
+	}
+	s.cache[rel] = result
+	return result.content, result.state
+}
+
+func (s *scanner) read(rel string) (string, bool) {
+	content, state := s.readState(rel)
+	return content, state == readOK
+}
+
+// isSafeAssetExt: known-safe binary asset extensions are counted as
+// unscanned instead of UNKNOWN. Anything text-like (or unknown)
+// that is binary is an UNKNOWN — a NUL byte in a .js/.json/.env
+// must never pass silently.
+func isSafeAssetExt(rel string) bool {
+	switch strings.ToLower(filepath.Ext(rel)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".avif",
+		".woff", ".woff2", ".ttf", ".otf", ".eot",
+		".mp3", ".mp4", ".wav", ".ogg", ".webm", ".mov",
+		".pdf", ".zip", ".gz", ".tar", ".wasm", ".bin", ".dat",
+		".exe", ".dll", ".so", ".dylib", ".class", ".jar",
+		".pxm", ".db", ".sqlite", ".sqlite3", ".lockb":
+		return true
+	}
+	return false
 }
 
 func (s *scanner) has(rel string) bool { return s.byRel[rel] }
@@ -344,10 +633,7 @@ func (s *scanner) hasAny(rels ...string) bool {
 
 // --- content checks: secrets, env references, TODO density ---
 
-var (
-	todoRe   = regexp.MustCompile(`\b(TODO|FIXME|XXX|HACK)\b`)
-	envRefRe = regexp.MustCompile(`process\.env\.|os\.Getenv\(|os\.environ|System\.getenv`)
-)
+var envRefRe = regexp.MustCompile(`process\.env\.|os\.Getenv\(|os\.environ|System\.getenv`)
 
 func isEnvFile(rel string) bool {
 	base := filepath.Base(rel)
@@ -362,15 +648,16 @@ func isEnvFile(rel string) bool {
 // anon/publishable keys are excluded: they are meant to ship.
 func secretLikeEnvKey(key string) bool {
 	upper := strings.ToUpper(key)
-	for _, prefix := range []string{"NEXT_PUBLIC_", "VITE_", "PUBLIC_", "REACT_APP_"} {
-		if strings.HasPrefix(upper, prefix) {
-			return false
-		}
+	if hasPublicPrefix(upper) {
+		return false
 	}
 	if strings.Contains(upper, "PUBLISHABLE") || strings.Contains(upper, "_ANON_") || strings.HasSuffix(upper, "_ANON_KEY") {
 		return false
 	}
-	for _, marker := range []string{"SECRET", "TOKEN", "PASSWORD", "PASSWD", "PRIVATE", "API_KEY", "APIKEY", "ACCESS_KEY", "CLIENT_SECRET", "AUTH_KEY", "SIGNING"} {
+	if strings.HasSuffix(upper, "_KEY") || strings.HasSuffix(upper, "_PASS") {
+		return true
+	}
+	for _, marker := range []string{"SECRET", "TOKEN", "PASSWORD", "PASSWD", "PRIVATE", "API_KEY", "APIKEY", "ACCESS_KEY", "CLIENT_SECRET", "AUTH_KEY", "SIGNING", "JWT", "DSN", "CREDENTIAL", "ENCRYPTION"} {
 		if strings.Contains(upper, marker) {
 			return true
 		}
@@ -395,14 +682,24 @@ func envSecretKeys(content string) []string {
 			continue
 		}
 		key = strings.TrimSpace(key)
-		value = strings.Trim(strings.TrimSpace(value), `"'`)
-		if value == "" || dummyValue(value) || placeholderRe.MatchString(value) {
+		value = strings.TrimSpace(value)
+		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') {
+			if end := strings.IndexByte(value[1:], value[0]); end >= 0 {
+				value = value[1 : 1+end]
+			} else {
+				value = strings.Trim(value, `"'`)
+			}
+		} else if idx := strings.Index(value, " #"); idx >= 0 {
+			value = strings.TrimSpace(value[:idx])
+		}
+		if value == "" || dummyValue(value) || placeholderValueRe.MatchString(value) {
 			continue
 		}
-		// A URL password for a loopback host is local-dev config
-		// (Dub's .env.example PlanetScale URL points at localhost),
-		// not a production credential.
-		localURL := strings.Contains(value, "@localhost") || strings.Contains(value, "@127.0.0.1") || strings.Contains(value, "@[::1]")
+		// A URL password for a loopback host is local-dev config,
+		// not a production credential. The host is parsed properly:
+		// "@localhost" as a substring (localhost.evil.example) does
+		// not exempt anything.
+		localURL := urlHostLoopback(value)
 		if secretLikeEnvKey(key) && len(value) >= 8 && !localURL || urlPasswordRe.MatchString(value) && !localURL {
 			keys = append(keys, key)
 		}
@@ -426,8 +723,8 @@ func (s *scanner) checkEnvFiles() {
 		if isEnvTemplate(f.rel) {
 			if content, ok := s.read(f.rel); ok {
 				if keys := envSecretKeys(content); len(keys) > 0 {
-					s.add("PQH-SEC-002", "security-privacy", finding.SeverityCritical,
-						"Env template contains real-looking secret values",
+					s.addPath("PQH-SEC-002", finding.SeverityCritical,
+						"Env template contains real-looking secret values", f.rel,
 						fmt.Sprintf("%s sets secret-like keys (%s) to non-placeholder values (values redacted)", f.rel, strings.Join(keys, ", ")),
 						"Templates carry names and placeholders only. Remove the values, rotate them, and keep real values in the deployment environment.",
 						"Microsoft SDL: secrets management")
@@ -440,8 +737,8 @@ func (s *scanner) checkEnvFiles() {
 		}
 		content, ok := s.read(f.rel)
 		if !ok {
-			s.add("PQH-SEC-002", "security-privacy", finding.SeverityCritical,
-				"Environment file committed to the tree (unreadable, assumed sensitive)",
+			s.addPath("PQH-SEC-002", finding.SeverityCritical,
+				"Environment file committed to the tree (unreadable, assumed sensitive)", f.rel,
 				f.rel+" is present and could not be parsed",
 				"Remove it from version control and commit a .env.example with names only.",
 				"Microsoft SDL: secrets management")
@@ -449,15 +746,15 @@ func (s *scanner) checkEnvFiles() {
 		}
 		if keys := envSecretKeys(content); len(keys) > 0 {
 			s.envSecretCommitted = true
-			s.add("PQH-SEC-002", "security-privacy", finding.SeverityCritical,
-				"Committed env file contains secret-like values",
+			s.addPath("PQH-SEC-002", finding.SeverityCritical,
+				"Committed env file contains secret-like values", f.rel,
 				fmt.Sprintf("%s sets secret-like keys (%s) to non-placeholder values (values redacted)", f.rel, strings.Join(keys, ", ")),
 				"Remove it from version control, rotate every secret in it, and commit a .env.example with names only.",
 				"Microsoft SDL: secrets management")
 		} else {
 			publicDefaults = true
-			s.add("PQH-SEC-002", "security-privacy", finding.SeverityInfo,
-				"Committed env file with public defaults only (not blocking)",
+			s.addPath("PQH-SEC-002", finding.SeverityInfo,
+				"Committed env file with public defaults only (not blocking)", f.rel,
 				f.rel+" is present but contains no secret-like keys with real-looking values",
 				"Public defaults (URLs, flags, VITE_/NEXT_PUBLIC_ values) are fine to commit. Keep real secrets in .env.local or the deployment environment, never in this file.",
 				"Microsoft SDL: secrets management")
@@ -576,12 +873,25 @@ type packageJSON struct {
 	Scripts      map[string]string `json:"scripts"`
 	Dependencies map[string]string `json:"dependencies"`
 	DevDeps      map[string]string `json:"devDependencies"`
-	// Library markers, used by SEC-003 calibration: a package that
-	// publishes entry points is a library, not a deployable app.
-	Main    string          `json:"main"`
-	Module  string          `json:"module"`
-	Exports json.RawMessage `json:"exports"`
-	Bin     json.RawMessage `json:"bin"`
+	Main         string            `json:"main"`
+	Module       string            `json:"module"`
+	Exports      json.RawMessage   `json:"exports"`
+}
+
+func (s *scanner) parsePackageJSON(rel string) *packageJSON {
+	content, ok := s.read(rel)
+	if !ok {
+		return nil
+	}
+	var pkg packageJSON
+	if err := json.Unmarshal([]byte(content), &pkg); err != nil {
+		s.addPath("PQH-COR-001", finding.SeverityCritical,
+			"package.json does not parse", rel, rel+": "+err.Error(),
+			"Fix the manifest; nothing downstream (install, CI, deploy) can be trusted until it parses.",
+			"Software Engineering at Google: build correctness")
+		return nil
+	}
+	return &pkg
 }
 
 func (s *scanner) packageJSON() (*packageJSON, bool) {
@@ -589,48 +899,75 @@ func (s *scanner) packageJSON() (*packageJSON, bool) {
 		return s.pkg, s.pkgKnown
 	}
 	s.pkgDone = true
-	content, ok := s.read("package.json")
-	if !ok {
+	if !s.has("package.json") {
 		return nil, false
 	}
 	s.pkgKnown = true
-	var pkg packageJSON
-	if err := json.Unmarshal([]byte(content), &pkg); err != nil {
-		s.add("PQH-COR-001", "correctness-data", finding.SeverityCritical,
-			"package.json does not parse", "package.json: "+err.Error(),
-			"Fix the manifest; nothing downstream (install, CI, deploy) can be trusted until it parses.",
-			"Software Engineering at Google: build correctness")
-		return nil, true
-	}
-	s.pkg = &pkg
+	s.pkg = s.parsePackageJSON("package.json")
 	return s.pkg, true
 }
 
+var lockfileNames = []string{"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", "bun.lock"}
+
+// lockfileOK: a lockfile exists beside the manifest (or at the root
+// for monorepos) and is not empty/trivial (C4).
+func (s *scanner) lockfileOK(dir string) bool {
+	for _, name := range lockfileNames {
+		for _, cand := range []string{joinRel(dir, name), name} {
+			if content, ok := s.read(cand); ok {
+				trimmed := strings.TrimSpace(content)
+				if len(trimmed) > 2 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func joinRel(dir, name string) string {
+	if dir == "." || dir == "" {
+		return name
+	}
+	return dir + "/" + name
+}
+
+var goVersionRe = regexp.MustCompile(`(?m)^go \d+\.\d+`)
+
+// checkManifests covers every package.json in the tree (C2: nested
+// monorepo manifests, not root-only).
 func (s *scanner) checkManifests() {
-	pkg, hasPkg := s.packageJSON()
-	if hasPkg {
-		if !s.hasAny("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", "bun.lock") {
-			s.add("PQH-REL-001", "reliability-ops", finding.SeverityHigh,
-				"No dependency lockfile",
-				"package.json exists but no package-lock.json/yarn.lock/pnpm-lock.yaml/bun.lock",
+	for _, f := range s.files {
+		if filepath.Base(f.rel) != "package.json" {
+			continue
+		}
+		dir := filepath.ToSlash(filepath.Dir(f.rel))
+		pkg := s.parsePackageJSON(f.rel)
+		if f.rel == "package.json" && !s.pkgDone {
+			s.pkg, s.pkgKnown, s.pkgDone = pkg, true, true
+		}
+		if !s.lockfileOK(dir) {
+			s.addPath("PQH-REL-001", finding.SeverityHigh,
+				"No dependency lockfile", f.rel,
+				f.rel+" exists but no non-empty package-lock.json/yarn.lock/pnpm-lock.yaml/bun.lock beside it or at the root",
 				"Commit the lockfile so builds are reproducible and dependency changes are reviewable.",
 				"Google SRE: release engineering (hermetic, reproducible builds)")
 		}
 		if pkg != nil {
 			for name, version := range pkg.Dependencies {
 				if version == "*" || version == "latest" {
-					s.add("PQH-REL-002", "reliability-ops", finding.SeverityMedium,
-						"Unpinned dependency version",
-						fmt.Sprintf("package.json dependency %s is %q", name, version),
+					s.addPath("PQH-REL-002", finding.SeverityMedium,
+						"Unpinned dependency version", f.rel,
+						fmt.Sprintf("%s dependency %s is %q", f.rel, name, version),
 						"Pin a version range the lockfile can hold; floating versions make production change without a commit.",
 						"Google SRE: release engineering")
 				}
 			}
 		}
 	}
-	if content, ok := s.read("go.mod"); ok && !regexp.MustCompile(`(?m)^go \d+\.\d+`).MatchString(content) {
-		s.add("PQH-REL-003", "reliability-ops", finding.SeverityLow,
-			"go.mod has no go version directive", "go.mod",
+	if content, ok := s.read("go.mod"); ok && !goVersionRe.MatchString(content) {
+		s.addPath("PQH-REL-003", finding.SeverityLow,
+			"go.mod has no go version directive", "go.mod", "go.mod",
 			"Declare the Go version so CI and contributors build with the same toolchain.",
 			"Software Engineering at Google: toolchain consistency")
 	}
@@ -638,15 +975,21 @@ func (s *scanner) checkManifests() {
 
 // --- tests, CI, README, gitignore, Docker, size, TODO ---
 
+func isTestFile(rel string) bool {
+	base := filepath.Base(rel)
+	return strings.HasSuffix(base, "_test.go") ||
+		strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") ||
+		strings.HasPrefix(rel, "tests/") || strings.HasPrefix(rel, "test/") ||
+		strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py")
+}
+
 func (s *scanner) checkTests() {
 	testFiles := 0
 	for _, f := range s.files {
-		base := filepath.Base(f.rel)
-		if strings.HasSuffix(base, "_test.go") ||
-			strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") ||
-			strings.HasPrefix(f.rel, "tests/") || strings.HasPrefix(f.rel, "test/") ||
-			strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py") {
-			testFiles++
+		if isTestFile(f.rel) && f.size > 0 {
+			if content, ok := s.read(f.rel); ok && len(strings.TrimSpace(content)) > 0 {
+				testFiles++
+			}
 		}
 	}
 	pkg, _ := s.packageJSON()
@@ -654,35 +997,53 @@ func (s *scanner) checkTests() {
 	if pkg != nil {
 		script, hasScript = pkg.Scripts["test"]
 	}
+	trimmed := strings.TrimSpace(script)
 	placeholder := strings.Contains(script, "no test specified")
-	if placeholder {
-		s.add("PQH-COR-002", "correctness-data", finding.SeverityHigh,
-			"Test script is the npm placeholder",
-			"package.json scripts.test reports no test specified",
-			"Wire a real test command; a placeholder that always fails trains everyone to ignore red.",
+	noop := trimmed == "exit 0" || trimmed == "true" || trimmed == ":" ||
+		strings.HasPrefix(trimmed, "echo ") && !strings.Contains(trimmed, "&&") && !strings.Contains(trimmed, ";")
+	if placeholder || noop {
+		s.addPath("PQH-COR-002", finding.SeverityHigh,
+			"Test script does not run tests", "package.json",
+			"package.json scripts.test is a placeholder/no-op ("+trimmed+")",
+			"Wire a real test command; a placeholder that always passes or always fails trains everyone to ignore the result.",
 			"Software Engineering at Google: testing")
 		return
 	}
 	if testFiles == 0 && !hasScript {
 		s.add("PQH-COR-003", "correctness-data", finding.SeverityHigh,
 			"No tests found",
-			"no test files and no test script in the tree",
+			"no non-empty test files and no test script in the tree",
 			"Add tests for the riskiest behaviour first (auth, money, data writes); production changes without tests are unverifiable.",
 			"Software Engineering at Google: testing; Google SRE: testing for reliability")
 	}
 }
 
+// checkCI requires a non-empty, plausible CI config (C4): an empty
+// file or a non-YAML file in .github/workflows does not count.
 func (s *scanner) checkCI() {
 	for _, f := range s.files {
-		if strings.HasPrefix(f.rel, ".github/workflows/") ||
-			f.rel == ".gitlab-ci.yml" || f.rel == "bitbucket-pipelines.yml" ||
-			f.rel == "Jenkinsfile" || strings.HasPrefix(f.rel, ".circleci/") {
+		content, ok := s.read(f.rel)
+		if !ok || len(strings.TrimSpace(content)) == 0 {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(f.rel, ".github/workflows/") &&
+			(strings.HasSuffix(f.rel, ".yml") || strings.HasSuffix(f.rel, ".yaml")) &&
+			strings.Contains(content, "jobs:"):
+			return
+		case f.rel == ".gitlab-ci.yml" && (strings.Contains(content, "script:") || strings.Contains(content, "stages:")):
+			return
+		case f.rel == "bitbucket-pipelines.yml" && strings.Contains(content, "pipelines:"):
+			return
+		case f.rel == "Jenkinsfile" && strings.Contains(content, "pipeline"):
+			return
+		case strings.HasPrefix(f.rel, ".circleci/") && strings.Contains(content, "jobs:"):
 			return
 		}
 	}
 	s.add("PQH-REL-004", "reliability-ops", finding.SeverityMedium,
 		"No CI configuration",
-		"no GitHub Actions/GitLab CI/Bitbucket Pipelines/Jenkins/CircleCI config found",
+		"no non-empty GitHub Actions/GitLab CI/Bitbucket Pipelines/Jenkins/CircleCI config found",
 		"Add CI that at minimum builds and runs tests on every change; the gate must not depend on one laptop.",
 		"Microsoft Engineering Playbook: CI; Google SRE: release engineering")
 }
@@ -691,8 +1052,8 @@ func (s *scanner) checkReadme() {
 	for _, name := range []string{"README.md", "README", "readme.md"} {
 		if content, ok := s.read(name); ok {
 			if len(strings.TrimSpace(content)) < 200 {
-				s.add("PQH-ARC-001", "architecture-quality", finding.SeverityLow,
-					"README is nearly empty", name+" is under 200 characters",
+				s.addPath("PQH-ARC-001", finding.SeverityLow,
+					"README is nearly empty", name, name+" is under 200 characters",
 					"Document what this is, how to run it, and how to deploy it; the next operator may be an agent with no other context.",
 					"Software Engineering at Google: documentation")
 			}
@@ -705,6 +1066,23 @@ func (s *scanner) checkReadme() {
 		"Software Engineering at Google: documentation")
 }
 
+// gitignoreCovers parses .gitignore by lines (C3): comments and
+// negations do not satisfy coverage.
+func gitignoreCovers(content string, patterns ...string) bool {
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!") {
+			continue
+		}
+		for _, pat := range patterns {
+			if line == pat {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *scanner) checkGitignore() {
 	content, ok := s.read(".gitignore")
 	if !ok {
@@ -714,58 +1092,134 @@ func (s *scanner) checkGitignore() {
 			"Microsoft SDL: secrets management")
 		return
 	}
-	if !strings.Contains(content, ".env") {
-		// High when a secret-bearing env file is already committed;
-		// medium as a preventive gap when committed env files (if
-		// any) hold public defaults only (PocketBase calibration).
+	if !gitignoreCovers(content, ".env", ".env.*", "*.env", ".env*", "**/.env", "**/.env.*",
+		".env.local", ".env.*.local", ".envrc") {
 		sev := finding.SeverityMedium
 		if s.envSecretCommitted {
 			sev = finding.SeverityHigh
 		}
-		s.add("PQH-SEC-005", "security-privacy", sev,
-			".gitignore does not cover .env files", ".gitignore has no .env entry",
+		s.addPath("PQH-SEC-005", sev,
+			".gitignore does not cover .env files", ".gitignore",
+			".gitignore has no .env ignore pattern (comments/negations do not count)",
 			"Ignore .env and .env.* (keeping .env.example and deliberate public defaults tracked via negation) so secrets cannot be committed by accident.",
 			"Microsoft SDL: secrets management")
 	}
-	if s.has("package.json") && !strings.Contains(content, "node_modules") {
-		s.add("PQH-ARC-003", "architecture-quality", finding.SeverityMedium,
-			".gitignore does not cover node_modules",
-			"package.json exists; .gitignore has no node_modules entry",
+	if s.has("package.json") && !gitignoreCovers(content, "node_modules", "node_modules/", "/node_modules", "**/node_modules", "**/node_modules/") {
+		s.addPath("PQH-ARC-003", finding.SeverityMedium,
+			".gitignore does not cover node_modules", ".gitignore",
+			"package.json exists; .gitignore has no node_modules ignore pattern",
 			"Ignore node_modules; dependencies belong in the lockfile, not the repo.",
 			"Software Engineering at Google: source control hygiene")
 	}
 }
 
-func (s *scanner) checkDockerfile() {
-	content, ok := s.read("Dockerfile")
-	if !ok {
-		return
-	}
-	if !strings.Contains(content, "HEALTHCHECK") {
-		s.add("PQH-REL-005", "reliability-ops", finding.SeverityLow,
-			"Dockerfile has no HEALTHCHECK", "Dockerfile",
-			"Add a healthcheck against a real readiness endpoint so orchestrators can tell alive from wedged.",
-			"Google SRE: monitoring distributed systems")
-	}
-	if !regexp.MustCompile(`(?m)^USER `).MatchString(content) {
-		s.add("PQH-SEC-006", "security-privacy", finding.SeverityMedium,
-			"Dockerfile never drops root", "Dockerfile has no USER directive",
-			"Run as a non-root user; a container escape or app bug should not start from root.",
-			"Building Secure and Reliable Systems: least privilege")
-	}
-	if regexp.MustCompile(`(?mi)^FROM \S+:latest\b`).MatchString(content) {
-		s.add("PQH-REL-006", "reliability-ops", finding.SeverityMedium,
-			"Base image floats on :latest", "Dockerfile FROM line uses :latest",
-			"Pin the base image by version (ideally digest) so the image you tested is the image you ship.",
-			"Google SRE: release engineering")
+func isDockerfile(rel string) bool {
+	base := filepath.Base(rel)
+	return base == "Dockerfile" || strings.HasPrefix(base, "Dockerfile.") ||
+		strings.HasSuffix(base, ".dockerfile")
+}
+
+// checkDockerfiles parses stages in every Dockerfile (C1/C2): the
+// final stage must drop root and carry a real HEALTHCHECK; base
+// images must be pinned by tag or digest.
+func (s *scanner) checkDockerfiles() {
+	for _, f := range s.files {
+		if !isDockerfile(f.rel) {
+			continue
+		}
+		content, ok := s.read(f.rel)
+		if !ok {
+			continue
+		}
+		type stage struct {
+			from, user string
+			health     bool
+		}
+		var stages []stage
+		stageNames := map[string]bool{}
+		for _, raw := range strings.Split(content, "\n") {
+			line := strings.TrimSpace(raw)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			parts := strings.Fields(line)
+			if len(parts) < 2 {
+				continue
+			}
+			switch strings.ToUpper(parts[0]) {
+			case "FROM":
+				img := ""
+				for _, p := range parts[1:] {
+					if strings.HasPrefix(p, "--") {
+						continue // --platform=... etc.
+					}
+					img = p
+					break
+				}
+				if img == "" {
+					continue
+				}
+				name := ""
+				for i, p := range parts {
+					if strings.EqualFold(p, "AS") && i+1 < len(parts) {
+						name = strings.ToLower(parts[i+1])
+					}
+				}
+				stages = append(stages, stage{from: img})
+				if name != "" {
+					stageNames[name] = true
+				}
+				if img != "scratch" && !stageNames[strings.ToLower(img)] {
+					if strings.HasSuffix(img, ":latest") {
+						s.addPath("PQH-REL-006", finding.SeverityMedium,
+							"Base image floats on :latest", f.rel,
+							f.rel+" FROM "+img+" uses :latest",
+							"Pin the base image by version (ideally digest) so the image you tested is the image you ship.",
+							"Google SRE: release engineering")
+					} else if !strings.Contains(img, "@") && !strings.Contains(img[strings.LastIndex(img, "/")+1:], ":") {
+						s.addPath("PQH-REL-006", finding.SeverityMedium,
+							"Base image has no tag (implicit :latest)", f.rel,
+							f.rel+" FROM "+img+" has no tag or digest",
+							"Pin the base image by version (ideally digest) so the image you tested is the image you ship.",
+							"Google SRE: release engineering")
+					}
+				}
+			case "USER":
+				if len(stages) > 0 {
+					stages[len(stages)-1].user = parts[1]
+				}
+			case "HEALTHCHECK":
+				if len(stages) > 0 && !strings.EqualFold(parts[1], "NONE") {
+					stages[len(stages)-1].health = true
+				}
+			}
+		}
+		if len(stages) == 0 {
+			continue
+		}
+		final := stages[len(stages)-1]
+		if final.user == "" || final.user == "root" || final.user == "0" ||
+			strings.HasPrefix(final.user, "root:") || strings.HasPrefix(final.user, "0:") {
+			s.addPath("PQH-SEC-006", finding.SeverityMedium,
+				"Dockerfile final stage runs as root", f.rel,
+				f.rel+" final stage USER is "+map[bool]string{true: "absent", false: final.user}[final.user == ""],
+				"Run as a non-root user in the final stage; a container escape or app bug should not start from root.",
+				"Building Secure and Reliable Systems: least privilege")
+		}
+		if !final.health {
+			s.addPath("PQH-REL-005", finding.SeverityLow,
+				"Dockerfile has no HEALTHCHECK", f.rel, f.rel+" final stage has no HEALTHCHECK (or HEALTHCHECK NONE)",
+				"Add a healthcheck against a real readiness endpoint so orchestrators can tell alive from wedged.",
+				"Google SRE: monitoring distributed systems")
+		}
 	}
 }
 
 func (s *scanner) checkLargeFiles() {
-	for _, f := range s.files {
+	for _, f := range append(append([]fileInfo{}, s.files...), s.providerFiles...) {
 		if f.size > 2<<20 {
-			s.add("PQH-PERF-001", "performance-cost", finding.SeverityMedium,
-				"Very large file in the tree",
+			s.addPath("PQH-PERF-001", finding.SeverityMedium,
+				"Very large file in the tree", f.rel,
 				fmt.Sprintf("%s is %.1f MiB", f.rel, float64(f.size)/(1<<20)),
 				"Move large assets to object storage or Git LFS; repo size taxes every clone, CI run, and agent context.",
 				"Meta engineering: monorepo and tooling scale")
@@ -801,16 +1255,15 @@ func (s *scanner) checkSupabaseHints() {
 		if supabaseActuallyUsed(f.rel, content, lower) {
 			usesSupabase = true
 		}
-		if strings.Contains(lower, "enable row level security") || strings.Contains(lower, "create policy") {
+		// RLS evidence only counts from SQL/migration files (S11):
+		// a README saying "create policy" is not a policy.
+		if (strings.HasSuffix(strings.ToLower(f.rel), ".sql") || strings.Contains(f.rel, "migrations/")) &&
+			(strings.Contains(lower, "enable row level security") || strings.Contains(lower, "create policy")) {
 			rlsEvidence = true
 		}
-		base := filepath.Base(f.rel)
-		clientish := strings.HasPrefix(f.rel, "src/") || strings.HasPrefix(f.rel, "app/") ||
-			strings.HasPrefix(f.rel, "pages/") || strings.HasPrefix(f.rel, "components/") ||
-			strings.Contains(base, ".tsx") || strings.Contains(base, ".jsx")
-		if clientish && (strings.Contains(lower, "service_role") || strings.Contains(lower, "service-role")) {
-			s.add("PQH-SEC-008", "security-privacy", finding.SeverityCritical,
-				"Service-role / privileged key referenced in client code",
+		if browserShippable(f.rel) && (strings.Contains(lower, "service_role") || strings.Contains(lower, "service-role")) {
+			s.addPath("PQH-SEC-008", finding.SeverityCritical,
+				"Service-role / privileged key referenced in client code", f.rel,
 				f.rel+" references a service-role key in client-shipped code (value not read)",
 				"Service-role keys bypass row-level security and must only exist on a server. Remove from client code, rotate the key, and use the anon key with RLS policies.",
 				"Research: vibe-coded RLS/authz failures (CVE-2025-48757 pattern)")
@@ -819,8 +1272,12 @@ func (s *scanner) checkSupabaseHints() {
 		// browser count: JS/TS sources and env templates. A scanner or a
 		// doc merely naming the pattern is not exposure.
 		ext := strings.ToLower(filepath.Ext(f.rel))
+		// NEXT_PUBLIC_ privileged names fire in any shippable file
+		// type (code, config, env) — prose mentioning the pattern
+		// (.md) is not exposure.
 		shippable := ext == ".js" || ext == ".ts" || ext == ".jsx" || ext == ".tsx" ||
-			ext == ".mjs" || ext == ".cjs" || base == ".env.example" || base == ".env.sample"
+			ext == ".mjs" || ext == ".cjs" || ext == ".json" || ext == ".yml" ||
+			ext == ".yaml" || ext == ".toml" || isEnvFile(f.rel) || isEnvTemplate(f.rel)
 		nextPublicSecret := false
 		for _, line := range strings.Split(lower, "\n") {
 			if !shippable {
@@ -831,8 +1288,8 @@ func (s *scanner) checkSupabaseHints() {
 			}
 		}
 		if nextPublicSecret {
-			s.add("PQH-SEC-008", "security-privacy", finding.SeverityCritical,
-				"Privileged key exposed via NEXT_PUBLIC_ variable",
+			s.addPath("PQH-SEC-008", finding.SeverityCritical,
+				"Privileged key exposed via NEXT_PUBLIC_ variable", f.rel,
 				f.rel+" references a NEXT_PUBLIC_ secret/service variable, which ships to the browser",
 				"Anything NEXT_PUBLIC_ is public. Move privileged keys server-side and rotate them.",
 				"Research: secrets in client bundle")
@@ -848,9 +1305,28 @@ func (s *scanner) checkSupabaseHints() {
 }
 
 var (
-	supabaseImportRe = regexp.MustCompile(`(?m)(from\s+|require\(\s*|import\s+)["']@supabase/`)
+	supabaseImportRe = regexp.MustCompile(`(?m)(from\s+|require\(\s*|import\s*\(?\s*)["']@supabase/`)
 	supabaseDepRe    = regexp.MustCompile(`"@supabase/[^"]+"\s*:`)
 )
+
+// browserShippable (S11): JS/TS that can reach a browser — src/,
+// app/, pages/, components/, public/, static/, lib/, root files —
+// / excluding server-only directories.
+func browserShippable(rel string) bool {
+	ext := strings.ToLower(filepath.Ext(rel))
+	switch ext {
+	case ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs":
+	default:
+		return false
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		switch seg {
+		case "server", "api", "backend", "scripts", "bin":
+			return false
+		}
+	}
+	return true
+}
 
 // supabaseActuallyUsed (SEC-007 calibration): real usage means a
 // @supabase/ dependency in a package.json, a @supabase/ import in

@@ -1,10 +1,34 @@
 image: golang:1.26
 
+# One pipeline per change: merge-request pipelines replace the branch
+# pipeline for the same commit, and tag pipelines run once. Without
+# these rules a push to a branch with an open MR (or a tag push) runs
+# duplicate pipelines for identical code.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+
 stages:
   - test
 
+variables:
+  # Keep the Go build cache inside the project dir so GitLab can cache
+  # it between runs (cache paths must be project-relative).
+  GOCACHE: "$CI_PROJECT_DIR/.cache/go-build"
+
 test:
   stage: test
+  timeout: 15m
+  cache:
+    key:
+      files:
+        - go.mod
+    paths:
+      - .cache/go-build
   script:
     - |
       unformatted="$(gofmt -l .)"
@@ -16,3 +40,18 @@ test:
     - go vet ./...
     - go build ./...
     - go test ./...
+    - |
+      # Self-gate (paid profile). Build OUTSIDE the tree: a pqh binary
+      # inside the checkout is itself scanned and fails its own gate.
+      # The restored build cache (.cache/) is moved aside for the scan
+      # for the same reason, then restored so it is saved after the job.
+      go build -o /tmp/pqh ./cmd/pqh
+      restore_cache() {
+        if [ -d /tmp/pqh-cache-aside ]; then
+          rm -rf .cache
+          mv /tmp/pqh-cache-aside .cache
+        fi
+      }
+      trap restore_cache EXIT
+      if [ -d .cache ]; then mv .cache /tmp/pqh-cache-aside; fi
+      /tmp/pqh check . --profile paid

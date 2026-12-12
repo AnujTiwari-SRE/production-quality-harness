@@ -183,8 +183,9 @@ func TestCalibrationEnvFilesParsed(t *testing.T) {
 	}
 	// Guardrails: secret-like value, URL password, template with real value.
 	for name, files := range map[string]map[string]string{
-		"secret value":   {".env": "STRIPE_SECRET_KEY=" + "sk_live_" + "1234567890abcdefghij\n"},
-		"url password":   {".env": "DATABASE_URL=postgres://app:s3cr3tpass@db.internal:5432/app\n"},
+		"secret value": {".env": "STRIPE_SECRET_KEY=" + "sk_live_" + "1234567890abcdefghij\n"},
+		"url password": {".env": "DATABASE_URL=postgres://app:" + "s3cr3tpass99" + "@db.example.com/app\n"},
+
 		"template value": {".env.example": "API_SECRET=" + "s3cr3t-value-9f8e7d6c\n"},
 	} {
 		report = runSeed(t, files, finding.ProfilePublic)

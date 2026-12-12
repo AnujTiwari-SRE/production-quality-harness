@@ -7,16 +7,27 @@ on:
 permissions:
   contents: read
 
+# Superseded runs on the same ref are cancelled; only the latest counts.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   go:
     # Stable display name: branch protection requires the "test" check.
     name: test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      # Actions are SHA-pinned (supply-chain); the comment names the
+      # major tag the SHA was resolved from. Dependabot proposes bumps.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26"
+          # No go.sum (standard library only), so setup-go caching has
+          # nothing to key on and would only warn.
+          cache: false
       - name: gofmt check
         run: |
           unformatted="$(gofmt -l .)"
@@ -31,3 +42,10 @@ jobs:
         run: go build ./...
       - name: go test
         run: go test ./...
+      - name: Self-gate (paid profile)
+        # Build OUTSIDE the tree: a pqh binary inside the checkout is
+        # itself scanned (binary/secret-shaped strings) and fails the
+        # gate it is supposed to pass.
+        run: |
+          go build -o "$RUNNER_TEMP/pqh" ./cmd/pqh
+          "$RUNNER_TEMP/pqh" check . --profile paid

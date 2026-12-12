@@ -1,6 +1,6 @@
 # Architecture — Production Quality Harness
 
-Status: v0.2.0 (foundation + third-party calibration). This document describes the design the foundation implements and the phases
+Status: v0.3.0 (foundation + calibration + 4-angle audit hardening). This document describes the design the foundation implements and the phases
 in [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md) extend. Where a capability is designed but not yet
 built, it says so. Evidence and caveats behind the design are in
 [RESEARCH-SUMMARY.md](RESEARCH-SUMMARY.md); source mapping and licence notes are in
@@ -348,3 +348,22 @@ An angle that cannot run its probes reports UNKNOWN for its scope; at paid profi
 - No claim that passing proves safety. PASS means: the catalogue ran, evidence was produced, five angles
   could not falsify readiness at this profile, on this gate version. That is a strong, bounded claim —
   and the bound is part of the claim.
+
+
+## v0.3.0 audit-hardening notes
+
+- Catalogue severities are ceilings; the catalogue hash folds in a
+  detection-logic version (`LogicVersion`) that must bump on any
+  detection change. The hash names the gate that ran; it does not
+  attest the binary.
+- Check registry seam: catalogue metadata is the single source for
+  domain/severity ceiling via `add`/`addPath`. A full Check-interface
+  refactor is deferred to v1 probes, when checks need live I/O; the
+  registry is the seam they will register into.
+- Coverage honesty: skipped dirs are reported, dist/build/testdata
+  are provider-scanned, binary/symlink/non-regular files are
+  UNKNOWN, known-safe assets are counted unscanned, and git history
+  is out of scope (working tree only).
+- Suppressions: owner + reason + ≤90-day expiry, path-prefix match,
+  critical secret/auth checks unsuppressible at paid. Repo config
+  may only raise the profile.

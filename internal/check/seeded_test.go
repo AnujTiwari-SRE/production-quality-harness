@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AnujTiwari-SRE/production-quality-harness/internal/finding"
 )
@@ -23,7 +24,7 @@ func seedTree(t *testing.T, files map[string]string) string {
 		"README.md":                strings.Repeat("A documented fixture project. ", 20),
 		".gitignore":               ".env\n.env.*\n!.env.example\nnode_modules/\n",
 		".env.example":             "PORT=\n",
-		".github/workflows/ci.yml": "name: ci\n",
+		".github/workflows/ci.yml": "name: ci\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps: [{run: go test ./...}]\n",
 		"main_test.go":             "package main\n",
 	}
 	for rel, content := range base {
@@ -123,7 +124,8 @@ func TestSuppressionExpiryAndCounting(t *testing.T) {
 	}
 
 	// Active suppression: counted, and verdict is never a clean PASS.
-	writeCfg(`{"profile":"public","suppressions":[{"id":"PQH-COR-003","reason":"spike, deleted after demo","expires":"2099-01-01"}]}`)
+	expiry := time.Now().UTC().AddDate(0, 0, 30).Format("2006-01-02")
+	writeCfg(`{"profile":"public","suppressions":[{"id":"PQH-COR-003","reason":"spike, deleted after demo","owner":"anuj","expires":"` + expiry + `"}]}`)
 	report, err = Run(dir, "")
 	if err != nil {
 		t.Fatal(err)

@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -9,146 +10,265 @@ import (
 	"github.com/AnujTiwari-SRE/production-quality-harness/internal/finding"
 )
 
-// SEC-001 calibration (v0.2.0).
+// SEC-001 calibration (v0.2.0) + audit hardening (v0.3.0).
 //
-// v0.1.0 failed four of five verified third-party projects (Excalidraw,
-// Hono, PocketBase, Dub) on noise: dummy test passwords, public keys,
-// public-default env files, and patterns matched inside base64 blobs.
-// A gate that cries wolf gets bypassed (the Tricorder lesson), so
-// v0.2.0 distinguishes two classes:
+// Two classes, as before:
+//   - Provider-format keys (AWS, GitHub, Slack, Stripe live, Google
+//     API, OpenAI/Anthropic, JWT shape, GCP service-account marker,
+//     URL-with-password, real private-key blocks) are critical in
+//     every context: tests, CI, comments, generated/minified files,
+//     dist/build output, nested testdata. Placeholder words elsewhere
+//     on the line ("// example") never disable provider scanning;
+//     only a matched token that is itself a documented placeholder
+//     (AKIA…EXAMPLE) is exempt.
+//   - Credential assignments are context-sensitive: test/fixture/CI/
+//     generated context or dummy values downgrade to info (visible,
+//     counted). Public-by-design and constant-name values are not
+//     findings, with length ceilings so the exemptions cannot hide a
+//     long real secret.
 //
-//   - Provider-format keys (AWS AKIA…, GitHub ghp_/github_pat_, Slack
-//     xox…, Stripe sk_live…, a real private-key block) are critical
-//     everywhere, including tests: a real key in a test is still leaked.
-//   - Credential *assignments* (password = "…") are context-sensitive.
-//     In test/fixture/example/CI context, in code comments, or with a
-//     dummy/placeholder value they are reported at info severity —
-//     visible and counted, never silently dropped, but not blocking.
-//     Public-by-design keys (publishable keys, anon keys, NEXT_PUBLIC_/
-//     VITE_ variables, Algolia search keys) and constant-name values
-//     (OAI_API_KEY: "excalidraw-oai-api-key" is a storage-key name, not
-//     a secret) are not findings at all.
-//
-// Every exclusion has a guardrail test proving the real fault still
-// fires (see calibration_test.go).
+// Residual limits (documented in README): novel provider formats,
+// split/obfuscated secrets, and secrets in git history or in
+// known-safe binary assets are out of scope for static scanning.
 
 type secretPattern struct {
 	name string
 	re   *regexp.Regexp
 }
 
-// providerPatterns match key formats issued by a provider. Their shape
-// alone is strong evidence, so context never downgrades them.
 var providerPatterns = []secretPattern{
 	{"AWS access key id", regexp.MustCompile(`AKIA[0-9A-Z]{16}`)},
 	{"GitHub token", regexp.MustCompile(`(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}`)},
 	{"GitHub fine-grained token", regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`)},
 	{"Slack token", regexp.MustCompile(`xox[baprs]-[A-Za-z0-9-]{10,}`)},
 	{"Stripe live secret key", regexp.MustCompile(`[sr]k_live_[A-Za-z0-9]{16,}`)},
+	{"Google API key", regexp.MustCompile(`AIza[0-9A-Za-z_-]{35}`)},
+	{"Anthropic API key", regexp.MustCompile(`sk-ant-[A-Za-z0-9_-]{20,}`)},
+	{"OpenAI API key", regexp.MustCompile(`sk-(proj-)?[A-Za-z0-9_-]{32,}`)},
+	{"JWT", regexp.MustCompile(`eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`)},
 }
 
-// assignmentRe captures the variable name and the quoted value so the
-// classifier can judge context. The value is used only for
-// classification; it is never copied into a finding.
-var assignmentRe = regexp.MustCompile(`(?i)([A-Za-z0-9_.\-]*(?:api[_-]?key|secret|password|passwd|auth[_-]?token|access[_-]?token)[A-Za-z0-9_.\-]*)\s*[:=]\s*["']([^"'\s]{8,})["']`)
+var (
+	assignmentRe = regexp.MustCompile("(?i)([A-Za-z0-9_.\\-]*(?:api[_-]?key|secret|password|passwd|auth[_-]?token|access[_-]?token|token|private[_-]?key|credential|dsn|connection[_-]?string)[A-Za-z0-9_.\\-]*)\\s*[:=]\\s*[\"'`]([^\"'`\\s]{8,})[\"'`]")
+	// Unquoted YAML/TOML/INI values: name: value / name = value.
+	unquotedAssignRe   = regexp.MustCompile(`(?i)^\s*"?([A-Za-z0-9_.\-]*(?:api[_-]?key|secret|password|passwd|token|private[_-]?key|credential|dsn|connection[_-]?string)[A-Za-z0-9_.\-]*)"?\s*[:=]\s*([^\s"'#]{8,})\s*(?:#.*)?$`)
+	privateKeyHeaderRe = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)
+	base64LineRe       = regexp.MustCompile(`^[A-Za-z0-9+/=\\n\s]+$`)
+	gcpServiceAcctRe   = regexp.MustCompile(`"type"\s*:\s*"service_account"`)
+	urlPasswordScanRe  = regexp.MustCompile(`([a-z][a-z0-9+.-]*)://([^/\s:@]+):([^/\s@]+)@([^/\s:]+)`)
+	hex32Re            = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
+	envNameValueRe     = regexp.MustCompile(`^[A-Z][A-Z0-9_]{2,}$`)
+	kebabNameRe        = regexp.MustCompile(`^[a-z]+(-[a-z]+)+$`)
+	lettersOnlyRe      = regexp.MustCompile(`^[A-Za-z]+$`)
+	identValueRe       = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
+	passwordWordRe     = regexp.MustCompile(`^(password|passwd|secret|letmein)[0-9!@#$%^&*._-]*$`)
+)
 
-var privateKeyHeaderRe = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)
-var base64LineRe = regexp.MustCompile(`^[A-Za-z0-9+/=\\n\s]+$`)
+// placeholderValueRe applies to an assignment VALUE only, never to a
+// whole line (that was the S1 bypass: a real key plus "// example").
+var placeholderValueRe = regexp.MustCompile(`(?i)^(example|changeme|placeholder|your[-_]|xxxx|dummy|sample|redacted)`)
 
-// placeholderRe matches lines that announce themselves as non-secrets.
-// It applies to provider patterns too: AKIA…EXAMPLE is AWS's own
-// documentation key, not a leak.
-var placeholderRe = regexp.MustCompile(`(?i)(example|changeme|placeholder|your[-_]|xxxx|dummy|sample|redacted|\$\{|process\.env|os\.environ|getenv)`)
+// secretKeywords gate the expensive regexes: a line with none of these
+// (lowercased once) cannot contain a credential finding.
+var secretKeywords = []string{
+	"akia", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "xox",
+	"sk_live", "rk_live", "aiza", "sk-ant-", "sk-proj-", "sk-", "eyj",
+	"private key", "service_account", "://",
+	"api_key", "apikey", "api-key", "secret", "password", "passwd",
+	"token", "private_key", "private-key", "credential", "dsn",
+	"connection_string", "connection-string",
+}
+
+func lineMayContainSecret(lower string) bool {
+	for _, kw := range secretKeywords {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
 
 func (s *scanner) checkSecretsAndContent() {
 	for _, f := range s.files {
-		if isEnvFile(f.rel) {
-			continue // handled by checkEnvFiles; values never in evidence
-		}
-		if f.size > maxScanBytes {
-			s.unknowns = append(s.unknowns, finding.Unknown{
-				CheckID: "PQH-SEC-001",
-				Reason:  f.rel + " exceeds the 1 MiB content-scan limit; secret scan did not cover it",
-			})
-			continue
-		}
-		content, ok := s.read(f.rel)
-		if !ok {
-			continue
-		}
-		s.todo += len(todoRe.FindAllString(content, -1))
-		if envRefRe.MatchString(content) {
-			s.envRefs = true
-		}
-		if isGeneratedFile(f.rel, content) {
-			// Minified/generated/lockfile content is hashes and blobs;
-			// pattern-matching it produces noise, not evidence. The
-			// source it was generated from is still scanned.
-			continue
-		}
-		lines := strings.Split(content, "\n")
-		for i, line := range lines {
-			if isBase64BlobLine(line) {
-				continue // a substring of a blob is not a credential
-			}
-			if placeholderRe.MatchString(line) {
-				continue
-			}
-			s.scanLineForSecrets(f.rel, lines, i, line)
-		}
+		s.scanFileContent(f, false)
+	}
+	// dist/build/nested testdata: provider patterns only (S4) — these
+	// trees ship or seed fixtures, and a real key there is leaked.
+	for _, f := range s.providerFiles {
+		s.scanFileContent(f, true)
 	}
 }
 
-func (s *scanner) scanLineForSecrets(rel string, lines []string, i int, line string) {
-	// Provider-format keys: critical in every context.
-	for _, p := range providerPatterns {
-		loc := p.re.FindStringIndex(line)
-		if loc == nil || !hasTokenBoundary(line, loc) {
-			continue
+func (s *scanner) scanFileContent(f fileInfo, providerOnly bool) {
+	if isEnvFile(f.rel) {
+		return // checkEnvFiles; values never in evidence
+	}
+	content, state := s.readState(f.rel)
+	switch state {
+	case readOK:
+		s.scanned++
+	case readBinary:
+		if isSafeAssetExt(f.rel) {
+			s.unscanned++
+		} else {
+			s.unknowns = append(s.unknowns, finding.Unknown{
+				CheckID: "PQH-SCAN-001",
+				Reason:  f.rel + " is binary (NUL byte) but has a text-like name; secret scan could not cover it",
+			})
 		}
-		s.add("PQH-SEC-001", "security-privacy", finding.SeverityCritical,
-			"Possible committed secret ("+p.name+")",
-			fmt.Sprintf("%s:%d matches %s pattern (value redacted)", rel, i+1, p.name),
-			"Remove the secret, rotate it (it is compromised once committed), and load it from the environment or a secret manager.",
-			"Microsoft SDL / Engineering Playbook: credential scanning")
+		return
+	case readTooLarge:
+		if isSafeAssetExt(f.rel) {
+			s.unscanned++
+		} else {
+			s.unknowns = append(s.unknowns, finding.Unknown{
+				CheckID: "PQH-SCAN-001",
+				Reason:  f.rel + " exceeds the 1 MiB content-scan limit; secret scan did not cover it",
+			})
+		}
+		return
+	default: // unreadable / non-regular / symlink handled in walk
+		s.unknowns = append(s.unknowns, finding.Unknown{
+			CheckID: "PQH-SCAN-001",
+			Reason:  f.rel + " could not be read; secret scan did not cover it",
+		})
 		return
 	}
-	// A private-key header is only evidence with key material after it.
-	// Regexes and comments that merely mention the header (PocketBase's
-	// own parser, generated type docs) are not leaked keys.
+	if !providerOnly {
+		s.todo += countTodoMarkers(content)
+		if envRefRe.MatchString(content) {
+			s.envRefs = true
+		}
+	}
+	generated := isGeneratedFile(f.rel, content)
+	lines := strings.Split(content, "\n")
+	for i, line := range lines {
+		lower := strings.ToLower(line)
+		if !lineMayContainSecret(lower) {
+			continue
+		}
+		s.scanLineForSecrets(f.rel, lines, i, line, lower, generated, providerOnly)
+	}
+}
+
+func (s *scanner) scanLineForSecrets(rel string, lines []string, i int, line, lower string, generated, providerOnly bool) {
+	// Provider-format keys: critical in every context, including
+	// generated files and lines that also say "example".
+	for _, p := range providerPatterns {
+		for _, loc := range p.re.FindAllStringIndex(line, -1) {
+			token := line[loc[0]:loc[1]]
+			if isPlaceholderToken(token) || !hasTokenBoundary(line, loc) {
+				continue
+			}
+			sev, title := finding.SeverityCritical, "Possible committed secret ("+p.name+")"
+			// JWTs in test/fixture context are test fixtures signed
+			// with test keys (Hono/PocketBase suites carry hundreds);
+			// a JWT in production code is a bearer credential.
+			if p.name == "JWT" && (isTestContext(rel) || isCommentLine(line)) {
+				sev, title = finding.SeverityInfo, "JWT in test/fixture context (downgraded, not blocking)"
+			}
+			s.addPath("PQH-SEC-001", sev,
+				title, rel,
+				fmt.Sprintf("%s:%d matches %s pattern (value redacted)", rel, i+1, p.name),
+				"Remove the secret, rotate it (it is compromised once committed), and load it from the environment or a secret manager.",
+				"Microsoft SDL / Engineering Playbook: credential scanning")
+			return
+		}
+	}
 	if privateKeyHeaderRe.MatchString(line) && hasKeyMaterial(lines, i) {
-		s.add("PQH-SEC-001", "security-privacy", finding.SeverityCritical,
-			"Possible committed secret (private key block)",
+		s.addPath("PQH-SEC-001", finding.SeverityCritical,
+			"Possible committed secret (private key block)", rel,
 			fmt.Sprintf("%s:%d contains a private key block (value redacted)", rel, i+1),
 			"Remove the key, rotate it (it is compromised once committed), and load it from a secret manager.",
 			"Microsoft SDL / Engineering Playbook: credential scanning")
 		return
 	}
+	if gcpServiceAcctRe.MatchString(line) && strings.Contains(strings.Join(lines[max(0, i-3):min(len(lines), i+4)], "\n"), "private_key") {
+		s.addPath("PQH-SEC-001", finding.SeverityCritical,
+			"Possible committed secret (GCP service-account key)", rel,
+			fmt.Sprintf("%s:%d is a GCP service-account JSON key (value redacted)", rel, i+1),
+			"Remove the key file, revoke the key in GCP IAM, and use workload identity or a secret manager.",
+			"Microsoft SDL / Engineering Playbook: credential scanning")
+		return
+	}
+	if m := urlPasswordScanRe.FindStringSubmatch(line); m != nil {
+		host, pass := m[4], m[3]
+		if !isLoopbackHost(host) && !dummyValue(pass) && !placeholderValueRe.MatchString(pass) &&
+			!strings.Contains(pass, "${") && len(pass) >= 8 {
+			s.addPath("PQH-SEC-001", finding.SeverityCritical,
+				"Possible committed secret (URL with embedded password)", rel,
+				fmt.Sprintf("%s:%d embeds a password in a %s URL (value redacted)", rel, i+1, m[1]),
+				"Remove the credential from the URL, rotate it, and build the URL from environment variables at runtime.",
+				"Microsoft SDL / Engineering Playbook: credential scanning")
+			return
+		}
+	}
+	if providerOnly {
+		return
+	}
+	// Assignment findings (context-sensitive).
 	m := assignmentRe.FindStringSubmatch(line)
+	if m == nil && isUnquotedConfigFile(rel) {
+		m = unquotedAssignRe.FindStringSubmatch(line)
+	}
 	if m == nil {
 		return
 	}
 	key, value := m[1], m[2]
+	if strings.Contains(value, "${") || strings.HasPrefix(value, "$") {
+		return // interpolation reference, not a literal secret
+	}
+	if strings.HasPrefix(value, "https://") || strings.HasPrefix(value, "http://") {
+		return // a URL (tokenUrl etc.), not a credential; URL passwords are provider-scanned above
+	}
+	if strings.ContainsAny(value, "[](){}*+?|\\") {
+		return // regex/pattern literal, not a credential value
+	}
+	if strings.EqualFold(key, "credentials") &&
+		(value == "include" || value == "same-origin" || value == "omit") {
+		return // fetch() credentials mode enum, not a secret
+	}
 	if publicByDesign(key, value, lines, i) || constantNameValue(key, value, line) {
 		return
 	}
-	sev, why := classifyAssignment(rel, line, value)
+	sev, why := classifyAssignment(rel, line, value, generated)
 	title := "Possible committed secret (hardcoded credential assignment)"
 	remediation := "Remove the secret, rotate it (it is compromised once committed), and load it from the environment or a secret manager."
 	if sev == finding.SeverityInfo {
 		title = "Credential assignment in " + why + " (downgraded, not blocking)"
 		remediation = "No action required if this is genuinely a dummy/test value. If it is a real credential, rotate it and load it from the environment; provider-format keys block even in tests."
 	}
-	s.add("PQH-SEC-001", "security-privacy", sev, title,
+	s.addPath("PQH-SEC-001", sev, title, rel,
 		fmt.Sprintf("%s:%d matches hardcoded credential assignment pattern (value redacted)", rel, i+1),
 		remediation,
 		"Microsoft SDL / Engineering Playbook: credential scanning")
 }
 
-// hasTokenBoundary rejects matches embedded inside a longer
-// alphanumeric/base64 run — e.g. an AKIA-shaped substring inside a
-// WASM base64 blob (Excalidraw). A real committed key is quoted,
-// assigned, or whitespace-delimited.
+// isPlaceholderToken: the matched token itself is a documented
+// placeholder (AWS's AKIA…EXAMPLE documentation key, XXXX padding).
+func isPlaceholderToken(token string) bool {
+	upper := strings.ToUpper(token)
+	return strings.Contains(upper, "EXAMPLE") || strings.Contains(upper, "XXXX") ||
+		strings.Contains(upper, "PLACEHOLDER") || strings.Contains(upper, "CHANGEME")
+}
+
+func isLoopbackHost(host string) bool {
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	return host == "localhost" || host == "127.0.0.1" || host == "::1" ||
+		strings.HasSuffix(host, ".localhost")
+}
+
+// urlHostLoopback parses a URL value properly; the old substring
+// check ("@localhost" anywhere) was bypassable with
+// postgres://u:p@localhost.evil.example/ or @localhost in a path.
+func urlHostLoopback(value string) bool {
+	u, err := url.Parse(value)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return isLoopbackHost(u.Hostname())
+}
+
 func hasTokenBoundary(line string, loc []int) bool {
 	isRun := func(b byte) bool {
 		return b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' ||
@@ -163,9 +283,6 @@ func hasTokenBoundary(line string, loc []int) bool {
 	return true
 }
 
-// hasKeyMaterial reports whether a private-key header is followed by
-// base64 key material (next non-empty line, or \n-escaped material on
-// the same line), as opposed to a comment or regex mentioning it.
 func hasKeyMaterial(lines []string, i int) bool {
 	line := lines[i]
 	if idx := privateKeyHeaderRe.FindStringIndex(line); idx != nil {
@@ -185,12 +302,12 @@ func hasKeyMaterial(lines []string, i int) bool {
 	return false
 }
 
-// classifyAssignment decides whether a credential assignment blocks.
-// Dummy values and non-production contexts downgrade to info; the
-// finding stays visible and counted either way.
-func classifyAssignment(rel, line, value string) (finding.Severity, string) {
+func classifyAssignment(rel, line, value string, generated bool) (finding.Severity, string) {
 	if dummyValue(value) {
 		return finding.SeverityInfo, "dummy/placeholder value"
+	}
+	if generated {
+		return finding.SeverityInfo, "generated file"
 	}
 	if isTestContext(rel) {
 		return finding.SeverityInfo, "test/fixture context"
@@ -204,11 +321,9 @@ func classifyAssignment(rel, line, value string) (finding.Severity, string) {
 	return finding.SeverityCritical, ""
 }
 
-// dummyValue recognises values that announce themselves as fake:
-// a documented denylist plus structural tells (repeated character,
-// digits-only, sequential digits, very low alphabet). Deliberately
-// narrow: "hunter2-hunter2-hunter2" (badapp's planted password) is
-// NOT dummy by these rules and still blocks.
+// dummyValue: documented denylist + structural tells, with length
+// ceilings (S9): a 32-character "test-…" value is not dummy just
+// because of its prefix.
 func dummyValue(v string) bool {
 	lower := strings.ToLower(v)
 	exact := map[string]bool{
@@ -221,17 +336,23 @@ func dummyValue(v string) bool {
 	if exact[lower] {
 		return true
 	}
-	for _, prefix := range []string{"your-", "your_", "example", "dummy", "fake-", "fake_", "sample-", "sample_", "test-", "test_", "changeme", "placeholder"} {
-		if strings.HasPrefix(lower, prefix) {
-			return true
+	if strings.Contains(v, "...") {
+		return true // "...token..." documentation placeholder
+	}
+	if len(v) <= 24 {
+		for _, prefix := range []string{"your-", "your_", "example", "dummy", "fake-", "fake_", "sample-", "sample_", "test-", "test_", "changeme", "placeholder"} {
+			if strings.HasPrefix(lower, prefix) {
+				return true
+			}
 		}
 	}
-	for _, word := range []string{"placeholder", "changeme", "dummy", "example.com"} {
-		if strings.Contains(lower, word) {
-			return true
+	if len(v) <= 32 {
+		for _, word := range []string{"placeholder", "changeme", "dummy", "example.com"} {
+			if strings.Contains(lower, word) {
+				return true
+			}
 		}
 	}
-	// Structural tells.
 	unique := map[rune]bool{}
 	digitsOnly := true
 	for _, r := range v {
@@ -241,31 +362,35 @@ func dummyValue(v string) bool {
 		}
 	}
 	if len(unique) <= 2 {
-		return true // xxxxxxxx, aaaaaaaa, 12121212
+		return true
 	}
 	if digitsOnly {
-		return true // 1234567890 is a demo payload, not a credential
+		return true
 	}
 	if strings.Contains(lower, "123456") && len(v) <= 12 {
 		return true
 	}
-	// "password123" and friends: the word itself plus digits/punct,
-	// or a short letters-only value built around the word
-	// (Dub's .env.example SMTP_PASSWORD placeholder).
-	if regexp.MustCompile(`^(password|passwd|secret|letmein)[0-9!@#$%^&*._-]*$`).MatchString(lower) {
+	if passwordWordRe.MatchString(lower) {
 		return true
 	}
-	if len(v) <= 20 && regexp.MustCompile(`^[A-Za-z]+$`).MatchString(v) &&
+	if len(v) <= 20 && lettersOnlyRe.MatchString(v) &&
 		(strings.Contains(lower, "password") || strings.Contains(lower, "passwd")) {
 		return true
 	}
 	return false
 }
 
-// publicByDesign recognises keys that are meant to be public: Stripe
-// publishable keys, Supabase anon keys, NEXT_PUBLIC_/VITE_/PUBLIC_
-// variables (privileged names under those prefixes are SEC-008's job),
-// and Algolia search-only apiKeys in docs/site config.
+var publicPrefixes = []string{"NEXT_PUBLIC_", "VITE_", "PUBLIC_", "REACT_APP_"}
+
+func hasPublicPrefix(upperKey string) bool {
+	for _, prefix := range publicPrefixes {
+		if strings.HasPrefix(upperKey, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func publicByDesign(key, value string, lines []string, i int) bool {
 	upperKey := strings.ToUpper(key)
 	if strings.HasPrefix(value, "pk_live_") || strings.HasPrefix(value, "pk_test_") {
@@ -274,35 +399,44 @@ func publicByDesign(key, value string, lines []string, i int) bool {
 	if strings.Contains(upperKey, "PUBLISHABLE") || strings.Contains(upperKey, "_ANON_") || strings.HasSuffix(upperKey, "_ANON_KEY") {
 		return true
 	}
-	for _, prefix := range []string{"NEXT_PUBLIC_", "VITE_", "PUBLIC_", "REACT_APP_"} {
-		if strings.HasPrefix(upperKey, prefix) {
-			return true
-		}
+	if hasPublicPrefix(upperKey) {
+		return true
 	}
-	// Algolia search keys are designed to ship in browser/docs config.
+	// Algolia search-only keys ship in browser/docs config, but the
+	// exemption is tight (S9): algolia context nearby AND the
+	// search-key shape (32 hex chars, as Excalidraw's docs key) or
+	// an explicit "search" mention nearby.
 	if strings.EqualFold(key, "apiKey") {
-		for j := i - 5; j <= i; j++ {
-			if j >= 0 && strings.Contains(strings.ToLower(lines[j]), "algolia") {
-				return true
+		algolia, search := false, false
+		for j := i - 5; j <= i+2; j++ {
+			if j < 0 || j >= len(lines) {
+				continue
 			}
+			l := strings.ToLower(lines[j])
+			if strings.Contains(l, "algolia") {
+				algolia = true
+			}
+			if strings.Contains(l, "search") {
+				search = true
+			}
+		}
+		if algolia && (hex32Re.MatchString(value) || search) {
+			return true
 		}
 	}
 	return false
 }
 
-// constantNameValue recognises assignments whose value is a name, not
-// a secret: an env-var name (OAI_API_KEY = "OPENAI_API_KEY"), a
-// storage-key identifier ending in -key/-token/-secret
-// (OAI_API_KEY: "excalidraw-oai-api-key" in a localStorage key table),
-// a type/name/id constant whose value restates the constant's own name
-// (TokenTypePasswordReset = "passwordReset", PocketBase), a key-prefix
-// literal (CLIENT_SECRET_PREFIX: "dub_app_secret_", Dub), or a
-// TypeScript type alias (type SecretName = "a" | "b").
+// constantNameValue: value is a name, not a secret — with a length
+// ceiling (S9) so a long token cannot hide behind a name shape.
 func constantNameValue(key, value, line string) bool {
-	if regexp.MustCompile(`^[A-Z][A-Z0-9_]{2,}$`).MatchString(value) {
+	if len(value) > 40 {
+		return false
+	}
+	if envNameValueRe.MatchString(value) {
 		return true
 	}
-	if regexp.MustCompile(`^[a-z]+(-[a-z]+)+$`).MatchString(value) {
+	if kebabNameRe.MatchString(value) {
 		parts := strings.Split(value, "-")
 		switch parts[len(parts)-1] {
 		case "key", "token", "secret":
@@ -315,28 +449,30 @@ func constantNameValue(key, value, line string) bool {
 	if strings.HasPrefix(strings.TrimSpace(line), "type ") {
 		return true
 	}
-	// Value restates (part of) the constant's own name, letters only:
-	// a label, not a credential. A real secret coincidentally equal
-	// to a substring of its variable name is not a plausible leak shape.
-	if len(value) >= 4 && regexp.MustCompile(`^[A-Za-z]+$`).MatchString(value) &&
+	if len(value) >= 4 && lettersOnlyRe.MatchString(value) &&
 		strings.Contains(strings.ToLower(key), strings.ToLower(value)) {
 		return true
 	}
-	// Identifier-shaped value under a type/name/id/template constant
-	// (PocketBase middleware-id and email-template constants).
+	// Storage-key constant: LAST_FILE_TOKEN_KEY = "pbLastFileToken"
+	// restates its own name as an identifier.
+	if identValueRe.MatchString(value) && !strings.ContainsAny(value, "-_") &&
+		strings.HasSuffix(strings.ToUpper(key), "_KEY") {
+		lowerVal := strings.ToLower(value)
+		for _, word := range []string{"token", "secret", "key", "password"} {
+			if strings.Contains(lowerVal, word) && strings.Contains(strings.ToLower(key), word) {
+				return true
+			}
+		}
+	}
 	lowerKey := strings.ToLower(key)
 	for _, marker := range []string{"type", "name", "template", "method", "field", "kind", "middlewareid"} {
-		if strings.Contains(lowerKey, marker) &&
-			regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`).MatchString(value) {
+		if strings.Contains(lowerKey, marker) && identValueRe.MatchString(value) {
 			return true
 		}
 	}
 	return false
 }
 
-// isTestContext reports whether a path is test/fixture/example code,
-// where dummy credentials are the norm. Provider-format keys still
-// block there; only assignment findings downgrade.
 func isTestContext(rel string) bool {
 	base := filepath.Base(rel)
 	if strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") ||
@@ -356,10 +492,6 @@ func isTestContext(rel string) bool {
 	return false
 }
 
-// isCIContext: workflow files carry dummy env values for e2e jobs
-// (Dub's Playwright workflow). Real secrets belong in the CI secret
-// store and arrive as ${{ secrets.… }} references, which the
-// placeholder rule already exempts; provider keys still block.
 func isCIContext(rel string) bool {
 	return strings.HasPrefix(rel, ".github/workflows/") ||
 		rel == ".gitlab-ci.yml" || rel == "bitbucket-pipelines.yml"
@@ -371,8 +503,16 @@ func isCommentLine(line string) bool {
 		strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "/*")
 }
 
-// isGeneratedFile: minified bundles, source maps, snapshots, lockfiles
-// (integrity hashes), and files carrying a generated marker.
+func isUnquotedConfigFile(rel string) bool {
+	switch strings.ToLower(filepath.Ext(rel)) {
+	case ".yml", ".yaml", ".toml", ".ini", ".conf", ".properties":
+		return true
+	}
+	return false
+}
+
+// isGeneratedFile: generated status downgrades assignments to info;
+// it never suppresses provider/private-key findings (S2).
 func isGeneratedFile(rel, content string) bool {
 	base := filepath.Base(rel)
 	switch base {
@@ -385,9 +525,12 @@ func isGeneratedFile(rel, content string) bool {
 			return true
 		}
 	}
+	// Marker must be in the first lines (a header), not merely
+	// mentioned later in the file (e.g. in a test for this rule).
 	head := content
-	if len(head) > 2000 {
-		head = head[:2000]
+	lines := strings.SplitN(content, "\n", 6)
+	if len(lines) > 5 {
+		head = strings.Join(lines[:5], "\n")
 	}
 	lower := strings.ToLower(head)
 	return strings.Contains(lower, "@generated") ||
@@ -395,19 +538,45 @@ func isGeneratedFile(rel, content string) bool {
 		strings.Contains(lower, "auto-generated") || strings.Contains(lower, "autogenerated")
 }
 
-// isBase64BlobLine: a very long line that is almost entirely base64
-// alphabet is embedded binary (WASM, fonts, images), not source code.
-func isBase64BlobLine(line string) bool {
-	if len(line) < 500 {
-		return false
-	}
-	base64Chars := 0
-	for i := 0; i < len(line); i++ {
-		b := line[i]
-		if b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' ||
-			b == '+' || b == '/' || b == '=' {
-			base64Chars++
+// countTodoMarkers counts TODO/FIXME/XXX/HACK word occurrences
+// without regex allocations.
+func countTodoMarkers(content string) int {
+	count := 0
+	for _, marker := range []string{"TODO", "FIXME", "XXX", "HACK"} {
+		for idx := 0; ; {
+			j := strings.Index(content[idx:], marker)
+			if j < 0 {
+				break
+			}
+			pos := idx + j
+			beforeOK := pos == 0 || !isWordByte(content[pos-1])
+			after := pos + len(marker)
+			// A marker is TODO:/FIXME( style, not the word TODO in
+			// prose or in this check's own title.
+			afterOK := after < len(content) && (content[after] == ':' || content[after] == '(')
+			if beforeOK && afterOK {
+				count++
+			}
+			idx = pos + len(marker)
 		}
 	}
-	return float64(base64Chars)/float64(len(line)) > 0.85
+	return count
+}
+
+func isWordByte(b byte) bool {
+	return b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_'
+}
+
+func max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }

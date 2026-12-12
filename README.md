@@ -20,7 +20,7 @@ failure behaviour, deploy and rollback, observability, performance, cost,
 and whether another engineer (or agent) can safely change the code in six
 months.
 
-**Status: v0.2.0 — foundation plus calibration.** The deterministic checker, eight skills,
+**Status: v0.3.0 — foundation, calibration, and a 4-angle audit hardening pass.** The deterministic checker, eight skills,
 CLI installers, browser advisory pack, and CI are real and tested. The
 MCP server (desktop tier), deep per-stack probes, and the automated
 learning loop are not built yet — they are labelled as such everywhere,
@@ -327,7 +327,7 @@ dependency supply chain of its own to audit. Pick whichever route fits:
 ```bash
 go install github.com/AnujTiwari-SRE/production-quality-harness/cmd/pqh@latest
 pqh version
-# pqh 0.2.0 (findings schema 1.0)
+# pqh 0.3.0 (findings schema 1.0)
 ```
 
 **2. Clone and build from source** — the same tree lives on all three
@@ -367,7 +367,7 @@ help` prints the same list.
 
 | Command | What it does |
 |---|---|
-| `pqh check <path> [--profile prototype\|public\|paid] [--json]` | Run the deterministic gate on a tree (path defaults to `.`, profile defaults to `public` or `.pqh/config.json`). `--profile=<name>` also works. |
+| `pqh check <path> [--profile prototype\|public\|paid] [--json]` | Run the deterministic gate on a tree (path defaults to `.`, profile defaults to `public`; `.pqh/config.json` may only raise strictness, never lower it — CI should pass `--profile` explicitly). `--profile=<name>` also works. |
 | `pqh catalogue` | List every check with domain and severity, plus the gate version and catalogue hash stamped on verdicts. |
 | `pqh hosts` | Supported hosts (CLI agents, desktop, browser) and where skills install for each. |
 | `pqh version` (also `--version`, `-v`) | Print tool and findings-schema versions. |
@@ -394,8 +394,8 @@ Real output on this repository itself, at the strictest profile:
 
 ```text
 $ ./pqh check . --profile paid
-Production gate: PASS  (profile: paid, score: 100/100, 59 files scanned)
-Gate version 0.2.0, catalogue 116a4ba73b9a0699, suppressions: 0, unknowns: 0
+Production gate: PASS  (profile: paid, score: 100/100, 72 files scanned)
+Gate version 0.3.0, catalogue 446034d465347242, suppressions: 0, unknowns: 0
 
 [security-privacy]
   INFO     PQH-SEC-001 Credential assignment in test/fixture context (downgraded, not blocking)
@@ -411,8 +411,8 @@ source):
 
 ```text
 $ ./pqh check testdata/badapp --profile public
-Production gate: FAIL  (profile: public, score: 39/100, 3 files scanned)
-Gate version 0.2.0, catalogue 116a4ba73b9a0699, suppressions: 0, unknowns: 0
+Production gate: FAIL  (profile: public, score: 39/100, 2 files scanned)
+Gate version 0.3.0, catalogue 446034d465347242, suppressions: 0, unknowns: 0
 
 [security-privacy]
   CRITICAL PQH-SEC-001 Possible committed secret (hardcoded credential assignment)
@@ -435,7 +435,7 @@ And the known-good fixture:
 ```text
 $ ./pqh check testdata/goodapp --profile paid
 Production gate: PASS  (profile: paid, score: 100/100, 8 files scanned)
-Gate version 0.2.0, catalogue 116a4ba73b9a0699, suppressions: 0, unknowns: 0
+Gate version 0.3.0, catalogue 446034d465347242, suppressions: 0, unknowns: 0
 No findings. Deterministic checks passed; run the five-angle verification before shipping.
 ```
 
@@ -507,8 +507,8 @@ jobs:
         run: go install github.com/AnujTiwari-SRE/production-quality-harness/cmd/pqh@latest
       - name: Run the production gate
         run: |
-          pqh check . --profile public
-          code=$?
+          code=0
+          pqh check . --profile public || code=$?
           if [ "$code" -eq 2 ]; then exit 1; fi
 ```
 
@@ -533,7 +533,8 @@ Strictness follows exposure, not enthusiasm:
 Verdicts:
 
 - `PASS` (exit 0) — no blocking findings, no active suppressions, no
-  UNKNOWNs.
+  UNKNOWNs. Info findings do not downgrade PASS; they are visible,
+  counted, and non-blocking by design.
 - `PASS WITH FIXES` (exit 1) — nothing blocks at this profile, but
   non-blocking findings, active suppressions, or UNKNOWNs remain.
 - `FAIL` (exit 2) — at least one blocking finding, or an UNKNOWN at paid
@@ -543,15 +544,20 @@ Verdicts:
   statement that nothing was verified.
 
 The 0–100 score is a summary signal only. The verdict, not the score,
-decides the gate. Formula (v0.2.0): each finding deducts by severity
+decides the gate. Formula (v0.3.0): each finding deducts by severity
 (critical 25, high 10, medium 4, low 1, info 0), but the total deduction
 from any single check is capped at 40 — one noisy check firing 89 times
 cannot zero the score on its own, while four distinct critical checks
-still can. There is no coverage-percentage gate.
+still can. Caps keep the score honest: UNKNOWNs cap it at 89, active
+suppressions at 94, and a FAIL verdict at 74 — a FAIL never displays
+100. There is no coverage-percentage gate.
 
-Project config lives in `.pqh/config.json`, reviewed like code. It sets
-the profile and records suppressions. Every suppression needs a reason
-**and** an expiry date:
+Project config lives in `.pqh/config.json`, reviewed like code. It may
+raise the profile (never lower it below the public floor — the audited
+tree does not choose an easier gate; the report states the profile
+source) and records suppressions. Every suppression needs a reason, an
+owner, and an expiry at most 90 days out. Never paste a secret value
+into a suppression reason:
 
 ```json
 {
@@ -560,26 +566,30 @@ the profile and records suppressions. Every suppression needs a reason
     {
       "id": "PQH-COR-003",
       "reason": "throwaway spike, deleted after demo",
-      "expires": "2099-01-01"
+      "owner": "anuj",
+      "expires": "2027-01-15"
     }
   ]
 }
 ```
 
-Rules enforced by the engine, not by convention: a suppression without a
-reason or a valid future expiry is not applied and is itself reported
-(`PQH-CONFIG-002`); an expired suppression stops applying and the finding
-returns at full severity; active suppressions are counted in every report
-and downgrade a clean PASS to PASS WITH FIXES. Raising a profile is
-always allowed; lowering one is a visible config change, never a silent
-runtime choice by the agent.
+Rules enforced by the engine, not by convention: a suppression without
+reason, owner, or a valid expiry ≤90 days out is not applied and is
+itself reported (`PQH-CONFIG-002`), as are unknown check IDs and
+suppressions matching no finding; `path` is a prefix match against the
+finding's file path, never a substring; critical secret/auth checks
+(`PQH-SEC-001/002/008`) cannot be suppressed at the paid profile at
+all, and suppressing any critical check elsewhere requires a path.
+Expired suppressions stop applying and the finding returns at full
+severity; active suppressions are counted and downgrade a clean PASS to
+PASS WITH FIXES. Unknown config fields are rejected.
 
 ---
 
 ## Check catalogue (v0)
 
-24 deterministic checks in gate 0.2.0 (catalogue hash
-`116a4ba73b9a0699`). Run `./pqh catalogue` for the live list — it is the
+25 deterministic checks in gate 0.3.0 (catalogue hash
+`446034d465347242`, which also covers a detection-logic version — bumped whenever detection behaviour changes, so a PASS cannot silently change meaning; the hash proves which catalogue+logic ran, not that the binary is unmodified). Catalogue severities are ceilings: calibration may emit below them (info in test context), never above. Run `./pqh catalogue` for the live list — it is the
 source of truth, and any change to it changes the hash stamped on every
 verdict.
 
@@ -608,7 +618,7 @@ configuration (medium) · `PQH-REL-005` Dockerfile has no HEALTHCHECK
 · `PQH-ARC-002` no README (medium) · `PQH-ARC-003` `.gitignore` does not
 cover `node_modules` (medium) · `PQH-ARC-004` high TODO/FIXME density
 (info) · `PQH-CONFIG-001` project config unreadable (medium) ·
-`PQH-CONFIG-002` suppression invalid or expired (medium).
+`PQH-CONFIG-002` suppression invalid or expired (medium) · `PQH-SCAN-001` part of the tree could not be scanned — binary text-like file, symlink, non-regular or unreadable file (UNKNOWN; blocks at paid). Skipped directories (`.git`, `node_modules`, …) are listed in every report; `dist/`, `build/`, and nested `testdata/` still get a provider-pattern scan; known-safe binary assets are counted as unscanned. Git history is out of scope: the scan covers the working tree only, so a secret committed and later removed still needs rotation (see SECURITY.md).
 
 **Performance & cost** — `PQH-PERF-001` very large file in the tree
 (medium).
@@ -647,7 +657,7 @@ What backs the claims above, and what does not:
   (it does, 100/100 at paid). These are release blockers for this repo
   itself.
 - **Self-gate.** This repository passes its own gate at the strictest
-  profile: PASS, 100/100, 59 files scanned, 0 suppressions, 0 unknowns, 1 info finding on our own calibration test
+  profile: PASS, 100/100, 72 files scanned, 0 suppressions, 0 unknowns, 1 info finding on our own calibration test
   (output above, reproducible with `./pqh check . --profile paid`).
 - **A real false positive, found and fixed.** During the self-gate, the
   public-env secret check fired on the engine's own detection strings in
@@ -675,6 +685,21 @@ What backs the claims above, and what does not:
   Paid FAILs above are mediums blocking at the paid profile by design,
   not noise. Profiles now visibly differ (Excalidraw/PocketBase pass with
   fixes at public, fail at paid).
+- **4-angle audit hardening (v0.3.0).** The v0.2.0 tree was audited from
+  security, reliability/ops, correctness, and performance angles and
+  every confirmed finding fixed with a regression test: placeholder
+  words can no longer disable provider-key scanning, generated/dist
+  files still block on provider keys, binary/symlink/non-regular files
+  are UNKNOWN instead of silent, skipped dirs are reported,
+  suppressions require owner + ≤90-day expiry and cannot neutralise
+  critical secret/auth checks at paid, repo config cannot lower the
+  profile, and detection covers Google/OpenAI/Anthropic keys, JWTs,
+  URL passwords, and GCP service-account keys. Same five projects at
+  v0.3.0: ai-chatbot PASS 100, Hono PASS 100, Excalidraw PASS WITH
+  FIXES 82 public (nested Dockerfiles now scanned — real mediums),
+  PocketBase PASS WITH FIXES 92 public, Dub FAIL on the same XOR key.
+  Excalidraw scan time on the build VM: ~8.6s (v0.2.0) → ~3.4s
+  (v0.3.0) via keyword prefiltering and read-once caching.
 - **CI.** GitHub Actions and GitLab CI run gofmt/vet/build/test and are
   green on the v0.1.0 commits. Bitbucket Pipelines configuration is
   committed but pipelines are not enabled on that workspace, so no
@@ -688,7 +713,7 @@ What backs the claims above, and what does not:
 
 ## Honest status and limitations
 
-**Built and tested (v0.2.0):** deterministic engine with 24 checks,
+**Built and tested (v0.3.0):** deterministic engine with 25 checks,
 profiles, verdicts, suppressions, UNKNOWN semantics, JSON findings
 contract v1.0 with gate-version/catalogue-hash stamps; eight skills
 (orchestrator, five-angle verifier, five domain skills, host-adaptation);
@@ -762,7 +787,7 @@ Start here depending on what you want:
 
 | Phase | Scope | Exit evidence |
 |---|---|---|
-| **v0 — Foundation** (this release) | Engine, 24 checks, 8 skills, installers, browser pack, MCP examples, templates, CI, docs | badapp FAILs, goodapp PASSes, self-gate PASS, seeded-fault tests green |
+| **v0 — Foundation** (this release) | Engine, 25 checks, 8 skills, installers, browser pack, MCP examples, templates, CI, docs | badapp FAILs, goodapp PASSes, self-gate PASS, seeded-fault tests green |
 | **v1 — JS/TS + Supabase depth** | RLS/policy inspection, unauthenticated and low-privilege probes against user-named staging, authz matrix test generation, bundle secret scanning, route auth inventory, env separation | Seeded fixtures for each observed failure class FAIL with reproductions; known-good fixture PASSes; false-positive rate measured before new checks block |
 | **v2 — Backend & database depth** | API authn/authz and validation checks, IDOR patterns, migration expand-contract lint, backup/restore-drill checks, dependency vuln/licence scanning, high-confidence SAST, perf budgets, spend caps | Every domain has a blocking check at paid with a seeded-fault fixture |
 | **v3 — MCP server & desktop tier** | Engine exposed over MCP with scoped permissions, known-answer self-test on startup, five-angle orchestration per host capability | Identical verdicts to CLI on the same tree in at least two desktop hosts |

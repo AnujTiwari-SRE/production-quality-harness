@@ -13,8 +13,8 @@ body:
     id: version
     attributes:
       label: pqh version and catalogue hash
-      description: Output of `./pqh version` and the catalogue hash from `./pqh catalogue`
-      placeholder: "pqh 0.1.0 (findings schema 1.0), catalogue daabfacfb4fbbd08"
+      description: Output of `pqh version` (the version it prints is the source of truth) and the catalogue hash from `pqh catalogue`
+      placeholder: "pqh 0.3.0 (findings schema 1.0), catalogue <hash from pqh catalogue>"
     validations:
       required: true
   - type: dropdown

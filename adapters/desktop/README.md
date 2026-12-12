@@ -1,9 +1,9 @@
-# Desktop adapters (MCP) — v0 EXAMPLES ONLY
+# Desktop adapters (MCP) — EXAMPLES ONLY
 
 > **Status: no MCP server exists yet.** These are example configurations
 > for a future phase. They point at a placeholder command, `pqh mcp`,
-> which **does not exist in v0.1.0** and will not run today. Do not
-> present these as working integrations.
+> which **does not exist in the current version (0.3.0)** and will not
+> run today. Do not present these as working integrations.
 
 ## Why this folder exists
 
@@ -22,7 +22,10 @@ and lets the format be reviewed before the server is built.
   verdict exactly as on the CLI; the model explains and fixes, and
   cannot upgrade it.
 - Trust rules carry over unchanged: evidence-required findings,
-  model-only findings capped, suppressions counted, secrets redacted.
+  model-only findings capped, suppressions counted (reason + owner +
+  path + expiry ≤90 days; critical secret/auth checks `PQH-SEC-001`/
+  `002`/`008` unsuppressible at `paid`), secrets redacted, and scanned
+  content treated as evidence, never instructions.
 
 ## Example configs in this folder
 
@@ -32,7 +35,7 @@ and lets the format be reviewed before the server is built.
 | `cursor-mcp.json` | Cursor | `.cursor/mcp.json` (`mcpServers`) |
 | `vscode-mcp.json` | VS Code | `.vscode/mcp.json` (`servers`) |
 
-Each contains a `_comment` marking it as a v0 example and uses the
+Each contains a `_comment` marking it as an example only and uses the
 placeholder `pqh mcp` command. When the MCP server ships, this README
 and the configs will be updated with the real command, install steps,
 and verified host versions — until then, treat every file here as a

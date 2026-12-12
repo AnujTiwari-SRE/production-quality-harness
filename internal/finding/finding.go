@@ -119,6 +119,10 @@ type Finding struct {
 	// engine checks, "model" for model-reported findings. Model findings
 	// are capped by policy and can never upgrade a verdict.
 	Origin string `json:"origin"`
+	// Path is the slash-separated file the finding is about, when it
+	// is about one file. Suppression path matching is a prefix match
+	// against this field, never a substring search of the evidence.
+	Path string `json:"path,omitempty"`
 }
 
 // ExceptedFinding is a finding suppressed by a project suppression with
@@ -128,6 +132,7 @@ type Finding struct {
 type ExceptedFinding struct {
 	Finding Finding `json:"finding"`
 	Reason  string  `json:"reason"`
+	Owner   string  `json:"owner"`
 	Expires string  `json:"expires"`
 }
 
@@ -146,20 +151,36 @@ type Report struct {
 	// GateVersion and CatalogueHash stamp exactly which gate produced
 	// this verdict, so a PASS cannot silently change meaning when the
 	// check catalogue evolves.
-	GateVersion   string            `json:"gate_version"`
-	CatalogueHash string            `json:"catalogue_hash"`
-	Profile       Profile           `json:"profile"`
-	Target        string            `json:"target"`
-	Verdict       Verdict           `json:"verdict"`
-	Score         int               `json:"score"`
-	ScannedFiles  int               `json:"scanned_files"`
-	Counts        map[Severity]int  `json:"counts"`
-	Findings      []Finding         `json:"findings"`
-	Excepted      []ExceptedFinding `json:"excepted,omitempty"`
+	GateVersion   string  `json:"gate_version"`
+	CatalogueHash string  `json:"catalogue_hash"`
+	Profile       Profile `json:"profile"`
+	// ProfileSource: "flag", "config", "default", or
+	// "default-floor" when config tried to lower strictness.
+	ProfileSource string  `json:"profile_source"`
+	Target        string  `json:"target"`
+	Verdict       Verdict `json:"verdict"`
+	Score         int     `json:"score"`
+	// ScannedFiles counts files whose content was actually read and
+	// scanned; FilesSeen counts every regular file encountered.
+	ScannedFiles int `json:"scanned_files"`
+	FilesSeen    int `json:"files_seen"`
+	// SkippedDirs lists directories not content-scanned (dependency,
+	// VCS, cache trees); dist/build/testdata are provider-scanned.
+	SkippedDirs []string `json:"skipped_dirs"`
+	// UnscannedFiles counts known-safe binary assets (images, fonts,
+	// media) that were not content-scanned. Text-like binaries are
+	// UNKNOWNs instead, never silently skipped.
+	UnscannedFiles int               `json:"unscanned_files"`
+	Counts         map[Severity]int  `json:"counts"`
+	Findings       []Finding         `json:"findings"`
+	Excepted       []ExceptedFinding `json:"excepted"`
 	// SuppressedCount is len(Excepted), repeated for consumers that only
 	// read the summary. A verdict with suppressions is never a clean PASS.
 	SuppressedCount int       `json:"suppressed_count"`
-	Unknowns        []Unknown `json:"unknowns,omitempty"`
+	Unknowns        []Unknown `json:"unknowns"`
+	// FindingsOmitted counts findings beyond the per-check emission
+	// cap, by check ID. Counts above always include them.
+	FindingsOmitted map[string]int `json:"findings_omitted,omitempty"`
 }
 
 // ScoreFor computes a 0-100 score. It is a summary signal only; the
@@ -234,4 +255,22 @@ func VerdictForReport(findings []Finding, unknowns []Unknown, suppressed int, p 
 		verdict = VerdictPassWithFixes
 	}
 	return verdict
+}
+
+// ScoreForReport applies the documented caps on top of ScoreFor so a
+// FAIL never displays 100 and incomplete coverage is visible in the
+// score: unknowns cap at 89, active suppressions cap at 94, and a
+// FAIL verdict caps at 74.
+func ScoreForReport(findings []Finding, unknowns []Unknown, suppressed int, verdict Verdict) int {
+	score := ScoreFor(findings)
+	if len(unknowns) > 0 && score > 89 {
+		score = 89
+	}
+	if suppressed > 0 && score > 94 {
+		score = 94
+	}
+	if verdict == VerdictFail && score > 74 {
+		score = 74
+	}
+	return score
 }

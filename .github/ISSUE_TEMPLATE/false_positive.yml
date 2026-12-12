@@ -31,7 +31,7 @@ body:
     id: version
     attributes:
       label: pqh version and catalogue hash
-      placeholder: "pqh 0.1.0, catalogue daabfacfb4fbbd08"
+      placeholder: "pqh 0.3.0, catalogue <hash from pqh catalogue>"
     validations:
       required: true
   - type: textarea

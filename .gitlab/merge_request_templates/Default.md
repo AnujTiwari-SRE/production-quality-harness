@@ -16,7 +16,7 @@
 - [ ] `gofmt -l .` prints nothing
 - [ ] `go vet ./...` clean
 - [ ] `go test ./...` green
-- [ ] Self-gate PASS: `./pqh check . --profile paid`
+- [ ] Self-gate PASS: `go build -o /tmp/pqh ./cmd/pqh && /tmp/pqh check . --profile paid` (binary outside the tree)
 - [ ] New/changed blocking check has a seeded-fault test proving it
       fires, and stays quiet on the known-good fixture
 - [ ] Findings carry evidence + reproduction + fix recipe + source

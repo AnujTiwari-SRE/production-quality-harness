@@ -25,36 +25,42 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 {
-		usage()
+		usage(os.Stderr)
 		return 2
 	}
 	switch args[0] {
 	case "check":
 		return runCheck(args[1:])
-	case "catalogue":
-		printCatalogue()
-		return 0
-	case "hosts":
-		printHosts()
-		return 0
-	case "version", "--version", "-v":
-		fmt.Printf("pqh %s (findings schema %s)\n", check.ToolVersion, finding.SchemaVersion)
+	case "catalogue", "hosts", "version", "--version", "-v":
+		if len(args) > 1 {
+			fmt.Fprintf(os.Stderr, "pqh: %s takes no arguments\n", args[0])
+			return 2
+		}
+		switch args[0] {
+		case "catalogue":
+			printCatalogue()
+		case "hosts":
+			printHosts()
+		default:
+			fmt.Printf("pqh %s (findings schema %s)\n", check.ToolVersion, finding.SchemaVersion)
+		}
 		return 0
 	case "help", "--help", "-h":
-		usage()
+		usage(os.Stdout)
 		return 0
 	default:
 		fmt.Fprintf(os.Stderr, "pqh: unknown command %q\n\n", args[0])
-		usage()
+		usage(os.Stderr)
 		return 2
 	}
 }
 
-func usage() {
-	fmt.Fprint(os.Stderr, `pqh — production-quality gate checker
+func usage(w *os.File) {
+	fmt.Fprint(w, `pqh — production-quality gate checker
 
 Usage:
   pqh check <path> [--profile prototype|public|paid] [--json]
+  pqh check -- <path-starting-with-dash>
   pqh catalogue
   pqh hosts
   pqh version
@@ -71,9 +77,18 @@ func runCheck(args []string) int {
 	asJSON := false
 	for i := 0; i < len(args); i++ {
 		switch {
-		case args[i] == "--json":
-			asJSON = true
-		case args[i] == "--profile" && i+1 < len(args):
+		case args[i] == "--":
+			if path != "" || i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "pqh: -- must be followed by exactly one path")
+				return 2
+			}
+			path = args[i+1]
+			i++
+		case args[i] == "--profile":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "pqh: --profile requires a value (prototype, public, or paid)")
+				return 2
+			}
 			i++
 			p, err := finding.ParseProfile(args[i])
 			if err != nil {
@@ -81,6 +96,8 @@ func runCheck(args []string) int {
 				return 2
 			}
 			profile = p
+		case args[i] == "--json":
+			asJSON = true
 		case strings.HasPrefix(args[i], "--profile="):
 			p, err := finding.ParseProfile(strings.TrimPrefix(args[i], "--profile="))
 			if err != nil {
@@ -124,6 +141,11 @@ func printReport(r *finding.Report) {
 		r.Verdict, r.Profile, r.Score, r.ScannedFiles)
 	fmt.Printf("Gate version %s, catalogue %s, suppressions: %d, unknowns: %d\n",
 		r.GateVersion, r.CatalogueHash, r.SuppressedCount, len(r.Unknowns))
+	fmt.Printf("Coverage: %d files seen, %d content-scanned, %d unscanned binary assets, skipped dirs: %s\n",
+		r.FilesSeen, r.ScannedFiles, r.UnscannedFiles, strings.Join(r.SkippedDirs, ", "))
+	for id, n := range r.FindingsOmitted {
+		fmt.Printf("  note: %d further %s findings omitted from listing (counts include them)\n", n, id)
+	}
 	for _, u := range r.Unknowns {
 		fmt.Printf("  UNKNOWN %s: %s\n", u.CheckID, u.Reason)
 	}
@@ -165,7 +187,7 @@ CLI agents (full strength — engine + skills):
   generic   Hermes and others  .agents/skills/
 
 Desktop apps (full strength via MCP — server lands in a later phase;
-v0 ships example configs only, see adapters/desktop/):
+example configs only for now, see adapters/desktop/):
   Claude Desktop, Cursor, VS Code
 
 Browser chats (advisory only — never a real PASS):
@@ -179,7 +201,7 @@ Install skills with scripts/install.sh --agent <name> (or install.ps1).
 func printCatalogue() {
 	fmt.Printf("Check catalogue (gate %s, hash %s)\n\n", check.ToolVersion, check.CatalogueHash())
 	for _, c := range check.Catalogue() {
-		fmt.Printf("  %-14s %-22s %-8s %s\n", c.ID, c.Domain, c.Severity, c.Title)
+		fmt.Printf("  %-14s %-22s up to %-8s %s\n", c.ID, c.Domain, c.Severity, c.Title)
 	}
 	fmt.Println("\nBlocking: prototype=critical, public=critical+high, paid=critical+high+medium.")
 	fmt.Println("UNKNOWN (check could not run) blocks at paid and downgrades PASS elsewhere.")

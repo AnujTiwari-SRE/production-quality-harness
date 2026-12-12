@@ -32,29 +32,52 @@ vibe-coded production incidents, anonymised), host install reports
 ```bash
 git clone https://github.com/AnujTiwari-SRE/production-quality-harness.git
 cd production-quality-harness
-go build -o pqh ./cmd/pqh
-./pqh version
+go build -o /tmp/pqh ./cmd/pqh
+/tmp/pqh version
 ```
+
+Build the binary **outside the tree** (`/tmp/pqh` above; on Windows use
+a path under `%TEMP%`). A `pqh` binary sitting in the checkout is itself
+scanned by the self-gate — binary and secret-shaped strings included —
+and fails the gate it is supposed to pass.
+
+**`go install` version drift.** `go install
+github.com/AnujTiwari-SRE/production-quality-harness/cmd/pqh@latest`
+installs whatever the module proxy resolves as latest, which may lag
+the newest release tag (proxy caching) or lead it (a newer commit
+tagged after the release you are looking at). Release binaries are
+built from their tag with the version stamped in. Either way, the
+version printed by `pqh version` — not the install command, not the
+tag you intended — is the source of truth; quote it in reports.
 
 ## Before you claim done
 
-All four, every time — CI runs the same checks:
+All four, every time — CI runs the same checks (GitHub, GitLab, and
+Bitbucket all run the self-gate too):
 
 ```bash
 gofmt -l .          # must print nothing
 go vet ./...
 go test ./...
-./pqh check . --profile paid   # self-gate must PASS
+go build -o /tmp/pqh ./cmd/pqh        # outside the tree — see above
+/tmp/pqh check . --profile paid       # self-gate must PASS
 ```
 
 The self-gate is not ceremonial. If your change makes this repository
 fail its own gate, fix the change or document the finding honestly —
-never suppress your way to green without a reason and an expiry in
-`.pqh/config.json`, reviewed like code.
+never suppress your way to green without a suppression in
+`.pqh/config.json` carrying **reason, owner, path** (the exact file or
+path scope it applies to), and an **expiry at most 90 days out**,
+reviewed like code. Critical secret/auth checks (`PQH-SEC-001`,
+`PQH-SEC-002`, `PQH-SEC-008`) cannot be suppressed at the `paid`
+profile at all — fix them or do not ship. Never paste a real secret
+value into a suppression reason (or an issue): name the pattern and
+location, redacted.
 
 ## Contributing a check
 
-A check is a claim about production risk. To add or change one:
+The catalogue currently has 25 deterministic checks. A check is a
+claim about production risk. To add or change one:
 
 1. **Evidence or it doesn't count.** Every finding carries evidence
    (file:line, failing test, reproduced failure, measurement), a
@@ -88,9 +111,11 @@ Learning must be monotonic: the gate never silently relaxes.
   **measured** false-positive evidence, maintainer approval, and an
   expiry/review date. The agent or model that failed a check never
   demotes it.
-- Suppressions are per-finding, need a reason and an expiry, are counted
-  in every report, and downgrade a clean PASS. Suppress-forever is not
-  a contribution.
+- Suppressions are per-finding, need a reason, an owner, a path scope,
+  and an expiry at most 90 days out; they are counted in every report
+  and downgrade a clean PASS. Suppress-forever is not a contribution,
+  and critical secret/auth checks (`PQH-SEC-001`, `PQH-SEC-002`,
+  `PQH-SEC-008`) cannot be suppressed at the `paid` profile.
 - A skipped check is UNKNOWN, never PASS. UNKNOWN blocks at the paid
   profile.
 - Deterministic checks decide the gate. Model-only findings are capped,
@@ -115,8 +140,8 @@ Learning must be monotonic: the gate never silently relaxes.
 - Explain the production risk or user problem, the evidence, and how
   you verified (commands run, fixtures, self-gate result).
 - Update `CHANGELOG.md` under **Unreleased** for user-visible changes.
-- CI must be green: gofmt, vet, build, test. The required GitHub check
-  is named `test`.
+- CI must be green: gofmt, vet, build, test, and the paid-profile
+  self-gate. The required GitHub check is named `test`.
 - The PR template checklist is the contract; fill it in honestly,
   including "not applicable" where true.
 

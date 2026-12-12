@@ -1,0 +1,111 @@
+package check
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/AnujTiwari-SRE/production-quality-harness/internal/finding"
+)
+
+// C8: every medium-or-above catalogue check has a seeded fault that
+// fires it. The meta-test below fails if a new medium+ check lands
+// without a seeded case here.
+var seededCoverage = map[string]map[string]string{
+	"PQH-SEC-001":    {"src/app.js": "const k = \"" + "AKIA" + "ZZZZ1111YYYY2222\";\n"},
+	"PQH-SEC-002":    {".env": "API_SECRET=abcd1234efgh5678\n"},
+	"PQH-SEC-003":    {"src/app.js": "const p = process.env.PORT;\n"},
+	"PQH-SEC-004":    {".gitignore": ""}, // removed below via special case
+	"PQH-SEC-005":    {".gitignore": "node_modules/\n"},
+	"PQH-SEC-006":    {"Dockerfile": "FROM alpine:3.20\nHEALTHCHECK CMD true\n"},
+	"PQH-SEC-007":    {"src/db.js": "import { createClient } from '@supabase/supabase-js';\n"},
+	"PQH-SEC-008":    {"src/admin.tsx": "const k = process.env.SUPABASE_SERVICE_ROLE_KEY;\n"},
+	"PQH-COR-001":    {"package.json": "{not json"},
+	"PQH-COR-002":    {"package.json": `{"name":"x","scripts":{"test":"exit 0"}}`, "package-lock.json": `{"lockfileVersion":3,"packages":{"":{}}}`},
+	"PQH-COR-003":    {"main_test.go": ""},
+	"PQH-REL-001":    {"package.json": `{"name":"x","scripts":{"test":"node --test"}}`},
+	"PQH-REL-002":    {"package.json": `{"name":"x","scripts":{"test":"node --test"},"dependencies":{"x":"*"}}`, "package-lock.json": `{"lockfileVersion":3,"packages":{"":{}}}`},
+	"PQH-REL-004":    {".github/workflows/ci.yml": ""},
+	"PQH-REL-006":    {"Dockerfile": "FROM alpine:latest\nUSER app\nHEALTHCHECK CMD true\n"},
+	"PQH-ARC-002":    {"README.md": ""},
+	"PQH-ARC-003":    {".gitignore": ".env\n", "package.json": `{"name":"x","scripts":{"test":"node --test"}}`, "package-lock.json": `{"lockfileVersion":3,"packages":{"":{}}}`},
+	"PQH-PERF-001":   {"assets/big.bin": strings.Repeat("a", (2<<20)+1)},
+	"PQH-CONFIG-001": {".pqh/config.json": "{not json"},
+	"PQH-CONFIG-002": {".pqh/config.json": `{"suppressions":[{"id":"PQH-COR-003","reason":"","owner":"","expires":""}]}`},
+	"PQH-SCAN-001":   {"src/app.js": "const x=1;\x00\n"},
+}
+
+func TestSeededCoverageEveryMediumPlusCheck(t *testing.T) {
+	for _, c := range Catalogue() {
+		if c.Severity.Rank() < finding.SeverityMedium.Rank() {
+			continue
+		}
+		files, ok := seededCoverage[c.ID]
+		if !ok {
+			t.Errorf("catalogue check %s (%s) has no seeded-fault case", c.ID, c.Severity)
+			continue
+		}
+		t.Run(c.ID, func(t *testing.T) {
+			dir := seedTree(t, files)
+			// Special cases: artefact must be absent, not empty.
+			if c.ID == "PQH-SEC-004" {
+				os.Remove(filepath.Join(dir, ".gitignore"))
+			}
+			if c.ID == "PQH-ARC-002" {
+				os.Remove(filepath.Join(dir, "README.md"))
+			}
+			if c.ID == "PQH-SEC-003" {
+				os.Remove(filepath.Join(dir, ".env.example"))
+			}
+			if c.ID == "PQH-COR-003" {
+				os.Remove(filepath.Join(dir, "main_test.go"))
+			}
+			r, err := Run(dir, finding.ProfilePaid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.ID == "PQH-SCAN-001" {
+				found := false
+				for _, u := range r.Unknowns {
+					if u.CheckID == c.ID {
+						found = true
+					}
+				}
+				if !found {
+					t.Errorf("seeded %s did not fire as UNKNOWN; %+v", c.ID, r.Unknowns)
+				}
+				return
+			}
+			if !findingIDs(r)[c.ID] {
+				t.Errorf("seeded %s did not fire; findings=%+v", c.ID, r.Findings)
+			}
+		})
+	}
+}
+
+// BenchmarkRun scans a synthetic tree (~600 files) so perf work has
+// a repeatable local measure.
+func BenchmarkRun(b *testing.B) {
+	dir := b.TempDir()
+	write := func(rel, content string) {
+		path := filepath.Join(dir, rel)
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		os.WriteFile(path, []byte(content), 0o644)
+	}
+	write("README.md", strings.Repeat("docs ", 100))
+	write(".gitignore", ".env\nnode_modules/\n")
+	write(".github/workflows/ci.yml", "name: ci\njobs:\n  test:\n    steps: [{run: go test ./...}]\n")
+	write("main_test.go", "package main\n")
+	for i := 0; i < 600; i++ {
+		write(fmt.Sprintf("src/mod%03d.ts", i),
+			strings.Repeat("export const value = computeSomething(argumentOne, argumentTwo);\n", 60))
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := Run(dir, finding.ProfilePublic); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

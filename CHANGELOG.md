@@ -6,6 +6,44 @@ begin.
 
 ## [Unreleased]
 
+## [0.3.0] — 4-angle audit hardening
+
+Every confirmed finding from a security / reliability-ops /
+correctness / performance audit of v0.2.0, fixed with regression
+tests. Behaviour changes: catalogue grows to 25 checks
+(`PQH-SCAN-001` scan-coverage UNKNOWN), catalogue hash now covers a
+detection-logic version.
+
+- Security: provider-key scanning independent of placeholder words
+  and generated-file status; `dist/`/`build/`/nested `testdata/`
+  provider-scanned; skipped dirs reported; binary/symlink/
+  non-regular/unreadable files are UNKNOWN (known-safe assets counted
+  unscanned); suppressions require owner, ≤90-day expiry, path-prefix
+  matching, and cannot suppress critical secret/auth checks at paid;
+  repo config cannot lower the profile (report states profile
+  source); stat-first capped reads, symlinks never followed; new
+  detection: Google/OpenAI/Anthropic keys, JWT shape, URL passwords,
+  GCP service-account keys, backtick/unquoted-YAML assignments,
+  token/credential/DSN names; dummy/constant-name exemptions gained
+  length ceilings; env parsing broadened with proper URL host checks;
+  Supabase RLS evidence only from SQL/migrations, dynamic import
+  detected, SEC-008 widened to browser-shippable JS/TS.
+- Reliability: release/CI self-gate builds the binary outside the
+  tree; version stamped from the release tag via `-ldflags -X`;
+  re-runnable releases with prerelease flags; workflow timeouts,
+  concurrency, SHA-pinned actions; CLI help/flag/argument fixes.
+- Correctness: Dockerfile stage parsing (final-stage USER,
+  HEALTHCHECK NONE, untagged bases), nested monorepo manifests and
+  Dockerfiles, line-parsed .gitignore, empty artefacts no longer
+  count as tests/CI/lockfiles, score caps (FAIL never shows 100),
+  `scanned_files` counts content-scanned files (`files_seen` added),
+  JSON `unknowns`/`excepted` always present.
+- Performance: keyword prefilter, hoisted regexes, read-once cache,
+  per-check emission cap with truthful counts, benchmark added.
+  Excalidraw scan ~8.6s → ~3.4s on the build VM. Five-project
+  results hold: ai-chatbot/Hono PASS 100, Excalidraw PASS WITH FIXES
+  82 public, PocketBase 92 public, Dub FAIL on the XOR key.
+
 - **Licence: Apache-2.0** (`LICENSE`, Copyright 2026 Anuj Kumar Tiwari
   (Ciago Technologies)); repositories are public on GitHub, GitLab, and
   Bitbucket. Contributions are inbound = outbound under the same
