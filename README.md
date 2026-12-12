@@ -408,7 +408,7 @@ Real output on this repository itself, at the strictest profile:
 
 ```text
 $ ./pqh check . --profile paid
-Production gate: PASS  (profile: paid, score: 100/100, 76 files scanned)
+Production gate: PASS  (profile: paid, score: 100/100, 89 files scanned)
 Gate version 0.3.0, catalogue 446034d465347242, suppressions: 0, unknowns: 0
 
 [security-privacy]
@@ -671,7 +671,7 @@ What backs the claims above, and what does not:
   (it does, 100/100 at paid). These are release blockers for this repo
   itself.
 - **Self-gate.** This repository passes its own gate at the strictest
-  profile: PASS, 100/100, 76 files scanned, 0 suppressions, 0 unknowns, 1 info finding on our own calibration test
+  profile: PASS, 100/100, 89 files scanned, 0 suppressions, 0 unknowns, 1 info finding on our own calibration test
   (output above, reproducible with `./pqh check . --profile paid`).
 - **A real false positive, found and fixed.** During the self-gate, the
   public-env secret check fired on the engine's own detection strings in

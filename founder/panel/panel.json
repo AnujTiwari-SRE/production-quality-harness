@@ -1,0 +1,88 @@
+{
+ "n": 20,
+ "seed": 150248,
+ "customer": {
+  "business": "Production Quality Harness (free, open source)",
+  "target": "People shipping AI-built apps who worry their app is not production-safe",
+  "where": "Online, GitHub/GitLab/Bitbucket, agent communities",
+  "age": [
+   20,
+   50
+  ],
+  "segments": [
+   {
+    "name": "Indie hacker / solo founder using AI builders",
+    "share": 0.45,
+    "income": [
+     0,
+     60000
+    ]
+   },
+   {
+    "name": "Developer using coding agents at work",
+    "share": 0.35,
+    "income": [
+     50000,
+     160000
+    ]
+   },
+   {
+    "name": "Small team lead / agency shipping client apps",
+    "share": 0.2,
+    "income": [
+     60000,
+     200000
+    ]
+   }
+  ],
+  "behaviours": [
+   {
+    "name": "Ships fast, fixes later",
+    "share": 0.25,
+    "how": "Launches first, worries about security after users arrive."
+   },
+   {
+    "name": "Reads the README first",
+    "share": 0.2,
+    "how": "Checks stars, docs, licence and last commit before trying a tool."
+   },
+   {
+    "name": "Tool collector",
+    "share": 0.15,
+    "how": "Installs every new agent skill/MCP server, uses few twice."
+   },
+   {
+    "name": "Security-conscious",
+    "share": 0.15,
+    "how": "Already runs scanners and reviews auth/secrets manually."
+   },
+   {
+    "name": "Burned before",
+    "share": 0.15,
+    "how": "Had a leaked key, broken deploy, or database incident and now fears launch day."
+   },
+   {
+    "name": "Sceptical of AI checking AI",
+    "share": 0.1,
+    "how": "Does not trust an AI tool to judge AI-written code."
+   }
+  ],
+  "objections": [
+   "My agent already reviews its own code",
+   "Another checklist tool that cries wolf with false positives",
+   "Static checks cannot tell if my app is really safe",
+   "I do not want to install unknown binaries/skills into my agent",
+   "CodeRabbit/Sonar/Semgrep already do this",
+   "Free means abandoned in three months",
+   "Setup will take longer than the launch it protects"
+  ],
+  "habits": [
+   "you built your app with an AI builder and are about to share it publicly",
+   "you use Claude Code or Cursor daily",
+   "you have Supabase or Firebase behind your app",
+   "you deploy on Vercel or a small VPS",
+   "you read Hacker News and dev Twitter/X for new tools"
+  ]
+ },
+ "pitch": "Production Quality Harness — free and open source (Apache-2.0), no account, no telemetry.\nInstall it into your coding agent (Claude Code, Codex, Cursor, Copilot, Gemini) or run the pqh binary in CI.\nIt checks your whole app — secrets, auth, database, backend, DevOps, SRE — against published Google/Meta/Microsoft/Amazon/Netflix production practices, with deterministic checks (the AI never certifies its own work) and a five-angle final verification.\nYou get PASS, PASS WITH FIXES, or FAIL with evidence and fix instructions before you launch.\nDownload a binary, go install, or clone from GitHub/GitLab/Bitbucket. Price: free, forever."
+}

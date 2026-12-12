@@ -24,3 +24,7 @@ Thumbs.db
 .vscode/*
 !.vscode/mcp.json
 *.swp
+
+# Founder panel generated briefs/answers (summaries are committed)
+founder/panel/briefs/
+founder/panel/answers/

@@ -1,0 +1,222 @@
+[
+ {
+  "id": "P001",
+  "name": "Adrian",
+  "age": 40,
+  "segment": "Indie hacker / solo founder using AI builders",
+  "income": 17000,
+  "behaviour": "Security-conscious",
+  "behaviour_how": "Already runs scanners and reviews auth/secrets manually.",
+  "objection": "I do not want to install unknown binaries/skills into my agent",
+  "habit": "you use Claude Code or Cursor daily"
+ },
+ {
+  "id": "P002",
+  "name": "Nico",
+  "age": 42,
+  "segment": "Indie hacker / solo founder using AI builders",
+  "income": 60000,
+  "behaviour": "Sceptical of AI checking AI",
+  "behaviour_how": "Does not trust an AI tool to judge AI-written code.",
+  "objection": "Setup will take longer than the launch it protects",
+  "habit": "you have Supabase or Firebase behind your app"
+ },
+ {
+  "id": "P003",
+  "name": "Malik",
+  "age": 29,
+  "segment": "Developer using coding agents at work",
+  "income": 60000,
+  "behaviour": "Reads the README first",
+  "behaviour_how": "Checks stars, docs, licence and last commit before trying a tool.",
+  "objection": "My agent already reviews its own code",
+  "habit": "you deploy on Vercel or a small VPS"
+ },
+ {
+  "id": "P004",
+  "name": "Ben",
+  "age": 50,
+  "segment": "Indie hacker / solo founder using AI builders",
+  "income": 56000,
+  "behaviour": "Reads the README first",
+  "behaviour_how": "Checks stars, docs, licence and last commit before trying a tool.",
+  "objection": "Setup will take longer than the launch it protects",
+  "habit": "you read Hacker News and dev Twitter/X for new tools"
+ },
+ {
+  "id": "P005",
+  "name": "Aria",
+  "age": 41,
+  "segment": "Small team lead / agency shipping client apps",
+  "income": 182000,
+  "behaviour": "Burned before",
+  "behaviour_how": "Had a leaked key, broken deploy, or database incident and now fears launch day.",
+  "objection": "Free means abandoned in three months",
+  "habit": "you built your app with an AI builder and are about to share it publicly"
+ },
+ {
+  "id": "P006",
+  "name": "June",
+  "age": 27,
+  "segment": "Indie hacker / solo founder using AI builders",
+  "income": 51000,
+  "behaviour": "Tool collector",
+  "behaviour_how": "Installs every new agent skill/MCP server, uses few twice.",
+  "objection": "I do not want to install unknown binaries/skills into my agent",
+  "habit": "you use Claude Code or Cursor daily"
+ },
+ {
+  "id": "P007",
+  "name": "Jade",
+  "age": 32,
+  "segment": "Small team lead / agency shipping client apps",
+  "income": 65000,
+  "behaviour": "Tool collector",
+  "behaviour_how": "Installs every new agent skill/MCP server, uses few twice.",
+  "objection": "Another checklist tool that cries wolf with false positives",
+  "habit": "you deploy on Vercel or a small VPS"
+ },
+ {
+  "id": "P008",
+  "name": "Ava",
+  "age": 24,
+  "segment": "Developer using coding agents at work",
+  "income": 152000,
+  "behaviour": "Security-conscious",
+  "behaviour_how": "Already runs scanners and reviews auth/secrets manually.",
+  "objection": "Another checklist tool that cries wolf with false positives",
+  "habit": "you built your app with an AI builder and are about to share it publicly"
+ },
+ {
+  "id": "P009",
+  "name": "Emil",
+  "age": 29,
+  "segment": "Small team lead / agency shipping client apps",
+  "income": 113000,
+  "behaviour": "Sceptical of AI checking AI",
+  "behaviour_how": "Does not trust an AI tool to judge AI-written code.",
+  "objection": "My agent already reviews its own code",
+  "habit": "you use Claude Code or Cursor daily"
+ },
+ {
+  "id": "P010",
+  "name": "Luis",
+  "age": 29,
+  "segment": "Developer using coding agents at work",
+  "income": 101000,
+  "behaviour": "Ships fast, fixes later",
+  "behaviour_how": "Launches first, worries about security after users arrive.",
+  "objection": "I do not want to install unknown binaries/skills into my agent",
+  "habit": "you built your app with an AI builder and are about to share it publicly"
+ },
+ {
+  "id": "P011",
+  "name": "Ruby",
+  "age": 29,
+  "segment": "Indie hacker / solo founder using AI builders",
+  "income": 9000,
+  "behaviour": "Burned before",
+  "behaviour_how": "Had a leaked key, broken deploy, or database incident and now fears launch day.",
+  "objection": "Another checklist tool that cries wolf with false positives",
+  "habit": "you built your app with an AI builder and are about to share it publicly"
+ },
+ {
+  "id": "P012",
+  "name": "Elena",
+  "age": 44,
+  "segment": "Developer using coding agents at work",
+  "income": 51000,
+  "behaviour": "Reads the README first",
+  "behaviour_how": "Checks stars, docs, licence and last commit before trying a tool.",
+  "objection": "Static checks cannot tell if my app is really safe",
+  "habit": "you read Hacker News and dev Twitter/X for new tools"
+ },
+ {
+  "id": "P013",
+  "name": "Sana",
+  "age": 50,
+  "segment": "Developer using coding agents at work",
+  "income": 159000,
+  "behaviour": "Ships fast, fixes later",
+  "behaviour_how": "Launches first, worries about security after users arrive.",
+  "objection": "Free means abandoned in three months",
+  "habit": "you use Claude Code or Cursor daily"
+ },
+ {
+  "id": "P014",
+  "name": "Nia",
+  "age": 29,
+  "segment": "Small team lead / agency shipping client apps",
+  "income": 81000,
+  "behaviour": "Ships fast, fixes later",
+  "behaviour_how": "Launches first, worries about security after users arrive.",
+  "objection": "Another checklist tool that cries wolf with false positives",
+  "habit": "you deploy on Vercel or a small VPS"
+ },
+ {
+  "id": "P015",
+  "name": "Isla",
+  "age": 24,
+  "segment": "Indie hacker / solo founder using AI builders",
+  "income": 2000,
+  "behaviour": "Reads the README first",
+  "behaviour_how": "Checks stars, docs, licence and last commit before trying a tool.",
+  "objection": "Static checks cannot tell if my app is really safe",
+  "habit": "you built your app with an AI builder and are about to share it publicly"
+ },
+ {
+  "id": "P016",
+  "name": "Kofi",
+  "age": 38,
+  "segment": "Developer using coding agents at work",
+  "income": 50000,
+  "behaviour": "Ships fast, fixes later",
+  "behaviour_how": "Launches first, worries about security after users arrive.",
+  "objection": "Static checks cannot tell if my app is really safe",
+  "habit": "you have Supabase or Firebase behind your app"
+ },
+ {
+  "id": "P017",
+  "name": "Lina",
+  "age": 36,
+  "segment": "Indie hacker / solo founder using AI builders",
+  "income": 58000,
+  "behaviour": "Tool collector",
+  "behaviour_how": "Installs every new agent skill/MCP server, uses few twice.",
+  "objection": "Free means abandoned in three months",
+  "habit": "you read Hacker News and dev Twitter/X for new tools"
+ },
+ {
+  "id": "P018",
+  "name": "Felix",
+  "age": 21,
+  "segment": "Indie hacker / solo founder using AI builders",
+  "income": 57000,
+  "behaviour": "Security-conscious",
+  "behaviour_how": "Already runs scanners and reviews auth/secrets manually.",
+  "objection": "Setup will take longer than the launch it protects",
+  "habit": "you have Supabase or Firebase behind your app"
+ },
+ {
+  "id": "P019",
+  "name": "Selin",
+  "age": 20,
+  "segment": "Indie hacker / solo founder using AI builders",
+  "income": 53000,
+  "behaviour": "Ships fast, fixes later",
+  "behaviour_how": "Launches first, worries about security after users arrive.",
+  "objection": "My agent already reviews its own code",
+  "habit": "you use Claude Code or Cursor daily"
+ },
+ {
+  "id": "P020",
+  "name": "Freya",
+  "age": 27,
+  "segment": "Developer using coding agents at work",
+  "income": 91000,
+  "behaviour": "Burned before",
+  "behaviour_how": "Had a leaked key, broken deploy, or database incident and now fears launch day.",
+  "objection": "Free means abandoned in three months",
+  "habit": "you built your app with an AI builder and are about to share it publicly"
+ }
+]
