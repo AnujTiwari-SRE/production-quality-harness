@@ -186,6 +186,8 @@ gate version — not proof of safety.
   measured precision, false-positive fixes
 - [docs/EVIDENCE.md](docs/EVIDENCE.md) — evidence, calibration, roadmap,
   feedback, repo layout
+- [docs/demo.html](docs/demo.html) — verification demo: maintainer-run
+  log of recorded gate runs (open in a browser)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ·
   [docs/WORKFLOW.md](docs/WORKFLOW.md) ·
   [docs/IMPLEMENTATION-PLAN.md](docs/IMPLEMENTATION-PLAN.md) ·

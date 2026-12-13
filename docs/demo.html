@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Production Quality Harness — Verification Demo (maintainer-run)</title>
+<style>
+/* Verification demo — maintainer-run log, system fonts, no external requests */
+
+:root {
+  --paper: #FFFFFF;
+  --ink: #0F172A;
+  --ink2: #334155;
+  --mute: #475569;
+  --hair: #CBD5E1;
+  --accent: #0F766E;
+  --accent-text: #065F46;
+  --accent-2: #4338CA;
+  --accent-2-text: #3730A3;
+  --pad-x: clamp(24px, 10.4vw, 112px);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.62;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  padding: 68px var(--pad-x) 92px;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: 24px;
+}
+
+main {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: 24px;
+}
+
+.measure { max-width: 68ch; }
+
+/* Hero */
+.hero {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: 24px;
+  align-items: end;
+  padding-bottom: 36px;
+  border-bottom: 2px solid var(--ink);
+}
+
+.hero-copy {
+  grid-column: 1 / 9;
+}
+
+.hero-stat {
+  grid-column: 9 / -1;
+  text-align: right;
+  padding-left: 16px;
+}
+
+h1 {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-size: clamp(34px, 4.2vw, 52px);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  margin: 0 0 18px;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+
+.deck {
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--ink2);
+  margin: 0;
+  max-width: 64ch;
+}
+
+.big-num {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-size: clamp(48px, 6vw, 72px);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+
+.big-num-cap {
+  margin-top: 8px;
+  font-size: 14px;
+  color: var(--mute);
+  line-height: 1.4;
+}
+
+/* Sections */
+.sec-s {
+  grid-column: 1 / -1;
+  margin-top: 64px;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: 24px;
+}
+
+h2 {
+  grid-column: 1 / -1;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-size: clamp(24px, 2.5vw, 32px);
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.015em;
+  margin: 0 0 18px;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+
+h3 {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 0 0 8px;
+  color: var(--ink);
+}
+
+p {
+  margin: 0 0 16px;
+  color: var(--ink2);
+}
+
+.col-full { grid-column: 1 / -1; }
+.col-main { grid-column: 1 / 9; }
+.col-left { grid-column: 1 / 5; }
+.col-right { grid-column: 5 / -1; }
+
+/* Open Multi-Column Strip */
+.strip-3 {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 28px;
+  padding-top: 22px;
+  border-top: 1px solid var(--hair);
+  margin-top: 24px;
+}
+
+.strip-item p {
+  font-size: 15px;
+  margin: 0;
+}
+
+.metric-inline {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+/* Tables (open, no zebra stripes, no boxes) */
+.table-wrap {
+  grid-column: 1 / -1;
+  margin-top: 20px;
+  overflow: visible;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+
+th {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  color: var(--mute);
+  padding: 10px 14px 10px 0;
+  border-bottom: 2px solid var(--ink);
+}
+
+td {
+  padding: 12px 14px 12px 0;
+  border-bottom: 1px solid var(--hair);
+  color: var(--ink2);
+  vertical-align: top;
+}
+
+.num, .mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.status-pass {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+
+.status-fail {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 500;
+  color: #991B1B;
+  white-space: nowrap;
+}
+
+.status-info {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--accent-2-text);
+  white-space: nowrap;
+}
+
+/* Figures & SVGs */
+figure {
+  grid-column: 1 / -1;
+  margin: 28px 0 8px;
+}
+
+.fig-title {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--ink);
+  margin: 0 0 12px;
+}
+
+figcaption {
+  font-size: 13px;
+  color: var(--mute);
+  margin-top: 10px;
+}
+
+svg.chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 760px;
+}
+
+svg.chart .bar-group {
+  transition: opacity 0.15s ease;
+}
+
+svg.chart:hover .bar-group:not(:hover) {
+  opacity: 0.45;
+}
+
+/* Pull Quote */
+.pull-quote {
+  grid-column: 1 / -1;
+  margin: 56px 0 8px;
+  padding: 24px 0 24px 28px;
+  border-left: 3px solid var(--accent);
+}
+
+.pull-quote p {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-size: clamp(22px, 2.6vw, 32px);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink);
+  margin: 0 0 10px;
+  max-width: 44ch;
+}
+
+.pull-quote cite {
+  font-style: normal;
+  font-size: 14px;
+  color: var(--mute);
+}
+
+/* Full-bleed band (max 1) */
+.band {
+  grid-column: 1 / -1;
+  margin-inline: calc(-1 * var(--pad-x));
+  padding: 44px var(--pad-x);
+  margin-top: 64px;
+  background: #F4F6F8;
+  border-top: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: 24px;
+}
+
+/* Sources */
+ol.sources {
+  grid-column: 1 / 10;
+  padding-left: 20px;
+  margin: 0;
+  color: var(--ink2);
+}
+
+ol.sources li {
+  margin-bottom: 8px;
+  font-size: 15px;
+}
+
+a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@media screen and (max-width: 780px) {
+  .hero-copy, .hero-stat, .col-main, .col-left, .col-right, ol.sources {
+    grid-column: 1 / -1;
+    text-align: left;
+    padding-left: 0;
+  }
+  .hero-stat { margin-top: 24px; }
+  .strip-3 { grid-template-columns: 1fr; }
+  .table-wrap { overflow-x: auto; }
+}
+
+@media print {
+  @page { size: A4; margin: 12mm 8mm; background: var(--paper, #fff); }
+  :root { --pad-x: 4mm; }
+  html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0 !important; padding: 0 var(--pad-x) !important; }
+  *:not(.img-wrap) { overflow: visible !important; }
+  * { white-space: normal !important; }
+  section, .sec, .sec-s { margin-top: 32px !important; }
+  table { display: table !important; width: 100% !important; max-width: 100% !important; table-layout: auto !important; border-collapse: collapse; font-size: 12px; }
+  thead { display: table-header-group; }
+  tfoot { display: table-row-group; }
+  th, td { overflow-wrap: break-word; padding: 6px 8px !important; }
+  img, svg { max-width: 100% !important; max-height: 185mm; height: auto; }
+  pre, code { white-space: pre-wrap !important; overflow-wrap: break-word; }
+  tr, li, dt, dd, img, svg, figure, blockquote, pre, article, section > div > div, section > div:has(> h2:last-child, > h3:last-child) { break-inside: avoid; }
+  h1, h2, h3, h4, h5, h6, dt, :first-child:has(+ h2, + h3, + h4) { break-after: avoid; break-inside: avoid; }
+  p { orphans: 3; widows: 3; }
+  main > :last-child, section:last-child, ol:last-child, ul:last-child, li:last-child { margin-bottom: 0 !important; }
+}
+</style>
+</head>
+<body>
+<main>
+
+  <header class="hero">
+    <div class="hero-copy">
+      <h1>Production Quality Harness passes its own strict gate at 100/100, and removed the two false blockers it had on one real Next.js template</h1>
+      <p class="deck">Our own verification log for <code>AnujTiwari-SRE/production-quality-harness</code> across <code>v0.4.0</code>, <code>v0.5.0</code>, and <code>main</code> as of 13 Dec 2026 (latest change: SEC-001 fixture dummy-marker fix), tested against built-in fixtures, Go unit suites, and one real-world codebase, <code>vercel/nextjs-subscription-payments</code>.</p>
+      <p class="deck" style="margin-top:12px"><strong>Honesty note:</strong> this page was originally drafted with AI assistance and then corrected by the maintainer. It is <strong>not an independent audit</strong>. Every number below is from a recorded pqh run and is reproducible with the commands shown. Precision limits remain — see <code>docs/CALIBRATION.md</code>.</p>
+    </div>
+    <div class="hero-stat">
+      <div class="big-num">100/100</div>
+      <div class="big-num-cap">Self-gate PASS at <code>--profile paid</code><br>0 unknowns, catalogue <code>665e358340ff188c</code></div>
+    </div>
+  </header>
+
+  <section class="sec-s">
+    <h2>Three iterations removed the false blockers pqh had on this one template</h2>
+    <div class="col-main measure">
+      <p>At <code>v0.4.0</code>, the zero-dependency Go binary reliably caught planted secrets and infrastructure misconfigurations in synthetic fixtures, yet threw two blocking false positives when pointed at a production-shaped Next.js, Stripe, and Supabase repository. One flagged a server-only Supabase admin helper as client-bundled; the other flagged a Windows-generated UTF-16 LE TypeScript file as unreadable binary.</p>
+      <p>Across <code>v0.5.0</code> and the follow-up polish commits on <code>main</code>, both of those false positives were resolved, <code>pnpm-lock.yaml</code> dependency auditing went live against OSV.dev, and a stdio MCP server shipped for desktop AI hosts. Running <code>pqh check --profile paid --audit-deps</code> on <code>vercel/nextjs-subscription-payments</code> (recorded run, 12 Dec 2026) finished with zero unknowns, no criticals, and no SEC-009/SEC-010 false fires on that repo. That is one template, not a general claim: other repos still produce false positives, and the calibration ledger documents them.</p>
+    </div>
+
+    <figure>
+      <div class="fig-title">Measured gate scores on vercel/nextjs-subscription-payments (paid profile)</div>
+      <svg class="chart" viewBox="0 0 700 300" width="100%" role="img" aria-label="Gate scores on one Next.js template: 61 at v0.4.0 with two false positives, 74 on main without dependency audit, 46 on main with live OSV dependency audit">
+        <line x1="210" y1="30" x2="210" y2="230" stroke="#CBD5E1" stroke-width="1"/>
+        <line x1="310" y1="30" x2="310" y2="230" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="410" y1="30" x2="410" y2="230" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="510" y1="30" x2="510" y2="230" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="610" y1="30" x2="610" y2="230" stroke="#E2E8F0" stroke-width="1"/>
+        <text x="210" y="255" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#475569" text-anchor="middle">0</text>
+        <text x="310" y="255" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#475569" text-anchor="middle">25</text>
+        <text x="410" y="255" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#475569" text-anchor="middle">50</text>
+        <text x="510" y="255" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#475569" text-anchor="middle">75</text>
+        <text x="610" y="255" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#475569" text-anchor="middle">100</text>
+        <text x="410" y="282" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#475569" text-anchor="middle">Gate score (out of 100), this one repo</text>
+        <g class="bar-group">
+          <title>v0.4.0 on nextjs-subscription-payments: 61/100 (2 false positives)</title>
+          <text x="196" y="66" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="14" fill="#0F172A" text-anchor="end">v0.4.0, paid</text>
+          <rect x="210" y="46" width="244" height="26" fill="#94A3B8"/>
+          <text x="462" y="64" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" fill="#334155">61 (2 false positives)</text>
+        </g>
+        <g class="bar-group">
+          <title>main on nextjs-subscription-payments, no dependency audit: 74/100 (0 false positives on this repo, 0 unknowns)</title>
+          <text x="196" y="122" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#0F172A" text-anchor="end">main, paid</text>
+          <rect x="210" y="102" width="296" height="26" fill="#0F766E"/>
+          <text x="514" y="120" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="600" fill="#065F46">74</text>
+        </g>
+        <g class="bar-group">
+          <title>main on nextjs-subscription-payments with --audit-deps (live OSV): FAIL 46/100, 30 high REL-007 findings, 0 unknowns</title>
+          <text x="196" y="178" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#0F172A" text-anchor="end">main, paid + audit-deps</text>
+          <rect x="210" y="158" width="184" height="26" fill="#4338CA"/>
+          <text x="402" y="176" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="600" fill="#3730A3">46 (real stale deps)</text>
+        </g>
+      </svg>
+      <figcaption>Recorded runs on <code>vercel/nextjs-subscription-payments</code> only (<code>--profile paid</code>). The drop from 74 to 46 is the live OSV dependency audit finding real outdated packages — a true positive, not a regression.</figcaption>
+    </figure>
+  </section>
+
+  <section class="sec-s">
+    <h2>One real template before and after: vercel/nextjs-subscription-payments</h2>
+    <div class="col-main measure">
+      <p>Pointing <code>pqh check --profile paid</code> at Vercel's archived Next.js + Stripe + Supabase template shows how the gate handled, on this repo, genuine server secrets, Windows-encoded generated types, missing test/CI hygiene, and transitive <code>pnpm</code> vulnerabilities.</p>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Check ID</th>
+            <th>v0.4.0 Result</th>
+            <th>main Result (13 Dec 2026)</th>
+            <th>Our Verdict</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="mono">PQH-SEC-008</td>
+            <td class="status-fail">CRITICAL (block)</td>
+            <td class="status-info">INFO (downgraded)</td>
+            <td><strong>Fixed false positive.</strong> <code>utils/supabase/admin.ts</code> is server-only and uses <code>SUPABASE_SERVICE_ROLE_KEY</code>, not a public client env var.</td>
+          </tr>
+          <tr>
+            <td class="mono">PQH-SCAN-001</td>
+            <td class="status-fail">UNKNOWN (block)</td>
+            <td class="status-pass">Decoded &amp; scanned</td>
+            <td><strong>Fixed false positive.</strong> UTF-16 LE <code>types_db.ts</code> is now decoded via BOM instead of failing as binary (scanned files rose from 83 to 84).</td>
+          </tr>
+          <tr>
+            <td class="mono">PQH-COR-003</td>
+            <td class="status-fail">HIGH (block)</td>
+            <td class="status-fail">HIGH (block)</td>
+            <td><strong>True positive.</strong> Repository contains no automated test suite or test script.</td>
+          </tr>
+          <tr>
+            <td class="mono">PQH-REL-004</td>
+            <td class="status-fail">MEDIUM (block)</td>
+            <td class="status-fail">MEDIUM (block)</td>
+            <td><strong>True positive.</strong> Repository contains no CI workflow configuration.</td>
+          </tr>
+          <tr>
+            <td class="mono">PQH-REL-007</td>
+            <td class="mono">Not available</td>
+            <td class="status-fail">HIGH (live OSV)</td>
+            <td><strong>True positive.</strong> <code>--audit-deps</code> parsed <code>pnpm-lock.yaml</code> and caught real CVEs in archived 2025 packages (score dropped 74 to 46).</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="col-full">
+      <h2>Live OSV.dev audit caught real outdated dependencies in pnpm-lock.yaml</h2>
+      <p class="measure">Running <code>pqh check --profile paid --audit-deps</code> on <code>vercel/nextjs-subscription-payments</code> queried <code>api.osv.dev</code> using Go's standard library <code>net/http</code> and flagged outdated dependencies in the archived lockfile with zero <code>UNKNOWN</code>s.</p>
+    </div>
+
+    <div class="col-full">
+      <p class="measure"><strong>Recorded aggregate (12 Dec 2026):</strong> <code>--audit-deps</code> parsed <code>pnpm-lock.yaml</code>, queried OSV.dev live, and reported <strong>30 high REL-007 findings</strong>, verdict <strong>FAIL 46/100</strong>, zero unknowns, no criticals. Per-package advisory counts are not listed here because we did not record them; re-run the command above to see the current list.</p>
+    </div>
+  </section>
+
+  <section class="sec-s">
+    <h2>Verification ledger across self-gate, unit suites, and MCP tooling</h2>
+    <div class="col-main measure">
+      <p>The runs below were executed by the maintainer on Linux; <code>go.mod</code> declares Go 1.26 with zero external modules, and published release binaries were SHA-256 checksum-verified at release time.</p>
+    </div>
+
+    <div class="strip-3">
+      <div class="strip-item">
+        <h3>Zero-Dependency Go Suite</h3>
+        <p><span class="metric-inline">4 / 4 packages green</span> — <code>cmd/pqh</code>, <code>internal/check</code>, <code>internal/finding</code>, and <code>internal/mcp</code> all pass <code>go test ./...</code>, including offline <code>httptest</code> mocks for <code>pqh probe</code> and OSV batch queries.</p>
+      </div>
+      <div class="strip-item">
+        <h3>Strict Self-Gate</h3>
+        <p><span class="metric-inline">PASS 100 / 100</span> — Running <code>pqh check . --profile paid</code> on its own repository scans 187 files with 0 suppressions, 0 unknowns, and 5 non-blocking <code>INFO</code> notices (downgraded test/fixture findings).</p>
+      </div>
+      <div class="strip-item">
+        <h3>Working Desktop MCP</h3>
+        <p><span class="metric-inline">pqh mcp + --print-config</span> — Speaks JSON-RPC 2.0 over stdio (<code>pqh_check</code>, <code>pqh_init</code>, <code>pqh_catalogue</code>) and prints ready-to-paste configs for Cursor, Claude Desktop, and VS Code.</p>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Test Target</th>
+            <th>Profile / Command</th>
+            <th>Outcome</th>
+            <th>Key Evidence</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Self-repository (<code>main</code>, 13 Dec 2026)</td>
+            <td class="mono">pqh check . --profile paid</td>
+            <td class="status-pass">PASS (100/100)</td>
+            <td>187 files scanned, 0 unknowns, catalogue <code>665e358340ff188c</code></td>
+          </tr>
+          <tr>
+            <td><code>testdata/badapp</code> (v0.4.0)</td>
+            <td class="mono">pqh check --profile public</td>
+            <td class="status-fail">FAIL (39/100)</td>
+            <td>Caught hardcoded secret, placeholder test script, missing lockfile</td>
+          </tr>
+          <tr>
+            <td><code>testdata/iac-bad</code> (v0.4.0)</td>
+            <td class="mono">pqh check --profile paid</td>
+            <td class="status-fail">FAIL (0/100)</td>
+            <td>Caught public RDS/S3/SSH, <code>Action *</code> IAM, <code>.tfstate</code>, privileged Docker</td>
+          </tr>
+          <tr>
+            <td><code>testdata/goodapp</code> &amp; <code>iac-good</code></td>
+            <td class="mono">pqh check --profile paid</td>
+            <td class="status-pass">PASS (100/100)</td>
+            <td>PASS on known-good app and Terraform/Ansible/Docker fixtures</td>
+          </tr>
+          <tr>
+            <td><code>pqh mcp</code> stdio server</td>
+            <td class="mono">initialize + tools/list</td>
+            <td class="status-pass">OK (JSON-RPC)</td>
+            <td>Returns protocol <code>2024-11-05</code> and registered tool schemas</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <blockquote class="pull-quote">
+      <p>Deterministic checks decide the gate; the model explains and fixes—and never upgrades a verdict.</p>
+      <cite>Core invariant held across <code>pqh</code> v0.4.0, v0.5.0, and <code>main</code> as of 13 Dec 2026. The polish pass and SEC-001 fixture fix are on <code>main</code> and unreleased; whether to ship them as v0.5.1 is still the maintainer's pending decision.</cite>
+    </blockquote>
+  </section>
+
+  <section class="sec-s">
+    <h2>Sources</h2>
+    <ol class="sources">
+      <li><a href="https://github.com/AnujTiwari-SRE/production-quality-harness" target="_blank" rel="noopener noreferrer">AnujTiwari-SRE/production-quality-harness (main branch, as of 13 Dec 2026)</a> — Go CLI, MCP server, skills, and calibration ledger (17 mature repos + 8 indie/starter repos).</li>
+      <li><a href="https://github.com/AnujTiwari-SRE/production-quality-harness/releases/tag/v0.5.0" target="_blank" rel="noopener noreferrer">production-quality-harness v0.5.0 Release</a> — Published release with 6 cross-platform binaries plus checksums.txt.</li>
+      <li><a href="https://github.com/AnujTiwari-SRE/production-quality-harness/releases/tag/v0.4.0" target="_blank" rel="noopener noreferrer">production-quality-harness v0.4.0 Release</a> — Earlier release, before the v0.5.0 upgrades.</li>
+      <li><a href="https://github.com/vercel/nextjs-subscription-payments" target="_blank" rel="noopener noreferrer">vercel/nextjs-subscription-payments</a> — MIT-licensed Next.js + Stripe + Supabase template used for real-world calibration.</li>
+      <li><a href="https://osv.dev" target="_blank" rel="noopener noreferrer">OSV.dev Vulnerability Database</a> — Live batch API queried by <code>pqh check --audit-deps</code>.</li>
+    </ol>
+  </section>
+
+</main>
+</body>
+</html>
