@@ -6,7 +6,17 @@ begin.
 
 ## [Unreleased]
 
-Polish (logic version 9, catalogue hash `29cbc13ecf2c5c53`):
+Polish (logic version 10, catalogue hash `665e358340ff188c`):
+
+- **SEC-001 dummy-marker fixture downgrade**: a provider-format
+  token in test/fixture context whose value itself contains `1234`
+  or `abcd` is info (visible, counted, not blocking) instead of
+  critical — security-tool repos must contain secret-shaped strings
+  in tests, and provider tokens are randomly generated, so a marker
+  inside the token is evidence of synthesis (~7e-6 chance per marker
+  in a random token). Markerless tokens in tests, marker tokens in
+  production code, and shipping trees (`dist/`/`build/`/`.next/`)
+  stay critical; markers elsewhere on the line never count.
 
 - **Indie/AI-built calibration** (8 repos, docs/CALIBRATION.md):
   route-path assignments (`passwordReset: '/auth/...'`) are not

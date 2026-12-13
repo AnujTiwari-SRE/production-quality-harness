@@ -33,7 +33,7 @@ var ToolVersion = "0.5.0"
 // changes, so a PASS cannot silently change meaning. The hash proves
 // which catalogue+logic version ran; it does not prove the binary
 // was built from unmodified source.
-const LogicVersion = "9"
+const LogicVersion = "10"
 
 // Config is the optional project config at .pqh/config.json.
 type Config struct {
@@ -1614,7 +1614,7 @@ func (s *scanner) checkPrivilegedKeyReference(rel, content, lower string) {
 		s.addPath("PQH-SEC-008", finding.SeverityInfo,
 			"Service-role key referenced in test/example context (downgraded, not blocking)", rel,
 			rel+" references a service-role key in test/example code (value not read)",
-			"No action required for test fixtures. Never let a real service-role key reach client code; provider-format keys block even in tests.",
+			"No action required for test fixtures. Never let a real service-role key reach client code; provider-format keys block even in tests unless the value itself carries a dummy marker (1234/abcd) in test/fixture context.",
 			"Research: vibe-coded RLS/authz failures (CVE-2025-48757 pattern)")
 	case clientLookingPath(rel):
 		s.addPath("PQH-SEC-008", finding.SeverityCritical,

@@ -25,7 +25,20 @@ import (
 //     dist/build output, nested testdata. Placeholder words elsewhere
 //     on the line ("// example") never disable provider scanning;
 //     only a matched token that is itself a documented placeholder
-//     (AKIA…EXAMPLE) is exempt.
+//     (AKIA…EXAMPLE) is exempt. One narrow exception (logic v10,
+//     first real-world run on LocalCI, a secret-scanning product
+//     whose tests must contain secret-shaped strings): a provider
+//     token in test/fixture context whose value ITSELF contains a
+//     dummy sequence marker ("1234" or "abcd") downgrades to info —
+//     visible and counted, never silent. Provider tokens are
+//     randomly generated and cannot be crafted to contain a marker;
+//     the chance a random alphanumeric token contains a specific
+//     4-char sequence at a given position is ~(1/62)^4 ≈ 1.7e-7,
+//     times ~40 positions ≈ 7e-6 per marker, and the downgrade
+//     additionally requires a test/fixture path. Shipping trees
+//     (dist/build/.next) never downgrade: those ship. Markerless
+//     tokens in tests, and marker tokens in production code, stay
+//     critical.
 //   - Credential assignments are context-sensitive: test/fixture/CI/
 //     generated context or dummy values downgrade to info (visible,
 //     counted). Public-by-design and constant-name values are not
@@ -174,6 +187,15 @@ func (s *scanner) scanLineForSecrets(rel string, lines []string, i int, line, lo
 				continue
 			}
 			sev, title := finding.SeverityCritical, "Possible committed secret ("+p.name+")"
+			// Dummy-marker fixture tokens (logic v10): ALL of
+			// test/fixture path, marker inside the token itself
+			// (never elsewhere on the line — S1), and not a
+			// shipping tree (dist/build/.next stay critical).
+			// testdata/ is fixture context and does downgrade,
+			// even though it is provider-scanned.
+			if isTestContext(rel) && !inShippingTree(rel) && hasDummyMarker(token) {
+				sev, title = finding.SeverityInfo, p.name+" in test/fixture context with dummy-marker value (downgraded, not blocking)"
+			}
 			// JWTs in test/fixture context are test fixtures signed
 			// with test keys (Hono/PocketBase suites carry hundreds);
 			// a JWT in production code is a bearer credential.
@@ -314,7 +336,7 @@ func (s *scanner) scanLineForSecrets(rel string, lines []string, i int, line, lo
 	remediation := "Remove the secret, rotate it (it is compromised once committed), and load it from the environment or a secret manager."
 	if sev == finding.SeverityInfo {
 		title = "Credential assignment in " + why + " (downgraded, not blocking)"
-		remediation = "No action required if this is genuinely a dummy/test value. If it is a real credential, rotate it and load it from the environment; provider-format keys block even in tests."
+		remediation = "No action required if this is genuinely a dummy/test value. If it is a real credential, rotate it and load it from the environment; provider-format keys block even in tests unless the value itself carries a dummy marker (1234/abcd) in test/fixture context."
 	}
 	s.addPath("PQH-SEC-001", sev, title, rel,
 		fmt.Sprintf("%s:%d matches hardcoded credential assignment pattern (value redacted)", rel, i+1),
@@ -346,6 +368,28 @@ func isPlaceholderToken(token string) bool {
 	upper := strings.ToUpper(token)
 	return strings.Contains(upper, "EXAMPLE") || strings.Contains(upper, "XXXX") ||
 		strings.Contains(upper, "PLACEHOLDER") || strings.Contains(upper, "CHANGEME")
+}
+
+// hasDummyMarker: the token value itself contains a dummy sequence
+// marker ("1234" or "abcd", case-insensitive). Only these two —
+// words like fake/dummy/sample are not markers, and a marker
+// elsewhere on the line never counts (S1 bypass).
+func hasDummyMarker(token string) bool {
+	lower := strings.ToLower(token)
+	return strings.Contains(lower, "1234") || strings.Contains(lower, "abcd")
+}
+
+// inShippingTree: dist/build/.next segments — built output that
+// ships to users. Provider tokens there stay critical even with
+// dummy markers and test-looking names.
+func inShippingTree(rel string) bool {
+	parts := strings.Split(rel, "/")
+	for _, seg := range parts[:len(parts)-1] {
+		if seg == "dist" || seg == "build" || seg == ".next" {
+			return true
+		}
+	}
+	return false
 }
 
 func isLoopbackHost(host string) bool {
@@ -698,7 +742,8 @@ func isDocsContext(rel string) bool {
 // paths (including .spec. files and .sample/.example/.template file
 // suffixes). Credential assignments, URL passwords, test-certificate
 // private keys, and service-role references there are info;
-// provider-format keys stay critical everywhere.
+// provider-format keys stay critical everywhere except the
+// narrow dummy-marker test/fixture downgrade in scanLineForSecrets.
 func isDowngradeContext(rel string) bool {
 	if isTestContext(rel) {
 		return true

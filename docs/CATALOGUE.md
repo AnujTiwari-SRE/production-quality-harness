@@ -216,12 +216,21 @@ PASS WITH FIXES. Unknown config fields are rejected.
 ## Check catalogue (v0)
 
 46 deterministic checks in gate 0.5.0 (catalogue hash
-`8ae25e91f2c4c656`, which also covers a detection-logic version — bumped whenever detection behaviour changes, so a PASS cannot silently change meaning; the hash proves which catalogue+logic ran, not that the binary is unmodified). Catalogue severities are ceilings: calibration may emit below them (info in test context), never above. Run `./pqh catalogue` for the live list — it is the
+`665e358340ff188c`, which also covers a detection-logic version — bumped whenever detection behaviour changes, so a PASS cannot silently change meaning; the hash proves which catalogue+logic ran, not that the binary is unmodified). Catalogue severities are ceilings: calibration may emit below them (info in test context), never above. Run `./pqh catalogue` for the live list — it is the
 source of truth, and any change to it changes the hash stamped on every
 verdict.
 
 **Security & privacy** — `PQH-SEC-001` possible committed secret
-(critical) · `PQH-SEC-002` committed env file contains secret-like values (critical; public-default env files are info) ·
+(critical; one narrow exception — a provider-format token in
+test/fixture context whose value itself contains a dummy sequence
+marker, `1234` or `abcd`, is info, visible and counted, because
+provider tokens are randomly generated and cannot be crafted to
+contain a marker: chance a random alphanumeric token contains a
+specific 4-char sequence is ~(1/62)^4 ≈ 1.7e-7 per position, ≈7e-6
+over ~40 positions, per marker. Markerless tokens in tests, marker
+tokens in production code, and anything in shipping trees
+`dist/`/`build/`/`.next/` stay critical; a marker elsewhere on the
+line never counts) · `PQH-SEC-002` committed env file contains secret-like values (critical; public-default env files are info) ·
 `PQH-SEC-003` app reads env vars but does not document them (medium; libraries exempt) ·
 `PQH-SEC-004` no `.gitignore` (medium) · `PQH-SEC-005` `.gitignore` does
 not cover `.env` files (high) · `PQH-SEC-006` Dockerfile never drops root

@@ -118,7 +118,7 @@ CI examples: [docs/CATALOGUE.md](docs/CATALOGUE.md).
 | Performance & cost (1) | Very large files |
 | Infrastructure as code (16) | Terraform (public S3/SG/RDS, wildcard IAM, committed state, unencrypted, unpinned), Ansible (plaintext passwords, `no_log`, host-key checking, curl\|sh), Docker (ENV secrets, unverified downloads), compose (privileged, docker.sock, host network, public DB ports) |
 
-Catalogue hash `8ae25e91f2c4c656` (covers detection-logic version).
+Catalogue hash `665e358340ff188c` (covers detection-logic version).
 Live list: `pqh catalogue`. Detail: [docs/CATALOGUE.md](docs/CATALOGUE.md).
 How each domain is measured, and against which published practice:
 [docs/MEASUREMENT.md](docs/MEASUREMENT.md)

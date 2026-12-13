@@ -110,7 +110,9 @@ FastAPI), shallow clones, `public` + `paid` + paid `--audit-deps`
 (live OSV). Provenance: node/v0-askma states it was built with
 Gemini/v0/Supabase; the rest are indie/small-team starters —
 AI-built provenance unverified, labelled as such. Catalogue
-`29cbc13ecf2c5c53` after fixes below.
+`29cbc13ecf2c5c53` after fixes below. (Superseded by logic
+version 10, catalogue `665e358340ff188c`: SEC-001 dummy-marker
+fixture downgrade, see CHANGELOG.)
 
 | Repo | Stars | Commit | Public | Paid | Paid + audit-deps |
 | --- | ---: | --- | --- | --- | --- |
