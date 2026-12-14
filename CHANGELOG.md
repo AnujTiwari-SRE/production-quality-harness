@@ -6,6 +6,8 @@ begin.
 
 ## [Unreleased]
 
+## [0.5.1] — 2026-12-14
+
 Polish (logic version 10, catalogue hash `665e358340ff188c`):
 
 - **SEC-001 dummy-marker fixture downgrade**: a provider-format

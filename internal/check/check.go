@@ -26,7 +26,7 @@ import (
 // ToolVersion is reported in every report. It is a var so release
 // builds can stamp it from the tag:
 // -ldflags "-X github.com/AnujTiwari-SRE/production-quality-harness/internal/check.ToolVersion=X.Y.Z"
-var ToolVersion = "0.5.0"
+var ToolVersion = "0.5.1"
 
 // LogicVersion versions detection logic itself. It is folded into
 // CatalogueHash and MUST be bumped whenever detection behaviour

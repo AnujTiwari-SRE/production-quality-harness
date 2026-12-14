@@ -40,7 +40,7 @@ jobs:
           go-version: "1.26"
           cache: false
       - name: Install pqh
-        run: go install github.com/AnujTiwari-SRE/production-quality-harness/cmd/pqh@v0.5.0
+        run: go install github.com/AnujTiwari-SRE/production-quality-harness/cmd/pqh@v0.5.1
       - name: Production gate
         # Fails only on FAIL (exit 2). PASS WITH FIXES (exit 1)
         # is reported but does not block the pipeline.

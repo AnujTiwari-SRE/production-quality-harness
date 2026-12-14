@@ -12,8 +12,8 @@ authors:
   - family-names: "Tiwari"
     given-names: "Anuj Kumar"
     affiliation: "Ciago Technologies"
-version: "0.5.0"
-date-released: "2026-12-12"
+version: "0.5.1"
+date-released: "2026-12-14"
 license: Apache-2.0
 repository-code: "https://github.com/AnujTiwari-SRE/production-quality-harness"
 url: "https://github.com/AnujTiwari-SRE/production-quality-harness"
