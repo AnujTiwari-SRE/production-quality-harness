@@ -28,7 +28,7 @@ jobs:
       # Actions are SHA-pinned (supply-chain); the comment names the
       # major tag the SHA was resolved from. Dependabot proposes bumps.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: github/codeql-action/init@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v3
         with:
           languages: go
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
