@@ -27,7 +27,6 @@ vibe-coded production incidents, anonymised), host install reports
 - Clone from any mirror:
   - https://github.com/AnujTiwari-SRE/production-quality-harness
   - https://gitlab.com/ciago-technologies-group/production-quality-harness
-  - https://bitbucket.org/anujtiwari-sre/production-quality-harness
 
 ```bash
 git clone https://github.com/AnujTiwari-SRE/production-quality-harness.git

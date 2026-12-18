@@ -71,8 +71,7 @@ files, refuses symlinked destinations, and backs up differing files.
 
 Other routes: clone from
 [GitHub](https://github.com/AnujTiwari-SRE/production-quality-harness),
-[GitLab](https://gitlab.com/ciago-technologies-group/production-quality-harness),
-or [Bitbucket](https://bitbucket.org/anujtiwari-sre/production-quality-harness)
+or [GitLab](https://gitlab.com/ciago-technologies-group/production-quality-harness)
 and `go build -o pqh ./cmd/pqh`; release binaries (Linux/macOS/Windows,
 amd64+arm64, SHA-256 in `checksums.txt` — verify before running) on the
 [releases page](https://github.com/AnujTiwari-SRE/production-quality-harness/releases)
