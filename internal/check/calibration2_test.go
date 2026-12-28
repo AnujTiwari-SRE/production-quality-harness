@@ -15,8 +15,8 @@ import (
 // paths is info. Secret-shaped strings are assembled at runtime.
 
 func TestCal2LogicVersionBumped(t *testing.T) {
-	if LogicVersion != "10" {
-		t.Errorf("LogicVersion = %s, want 10 (detection behaviour changed)", LogicVersion)
+	if LogicVersion != "12" {
+		t.Errorf("LogicVersion = %s, want 12 (detection behaviour changed)", LogicVersion)
 	}
 	if CatalogueHash() == "" {
 		t.Error("catalogue hash must be stamped")

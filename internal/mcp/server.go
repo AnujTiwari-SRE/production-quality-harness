@@ -8,14 +8,24 @@
 // never becomes PASS, and a FAIL verdict is a tool result, not a
 // tool error — the model explains and fixes, it cannot upgrade it.
 // Stdout carries protocol messages only; nothing here logs.
+//
+// Local-trust boundary: this server runs with the user's own
+// filesystem permissions and the calling host/model is trusted to
+// name local paths. Set PQH_MCP_ROOT to confine pqh_check/pqh_init
+// paths to one directory tree (symlink-resolved); without it, any
+// local directory the user can read can be checked, and pqh_init
+// can write gate wiring into any writable directory. Unknown tool
+// argument keys are rejected, never ignored.
 package mcp
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/AnujTiwari-SRE/production-quality-harness/internal/check"
@@ -138,7 +148,9 @@ func initializeResult(params json.RawMessage) map[string]any {
 		"serverInfo":      map[string]any{"name": "pqh", "version": check.ToolVersion},
 		"instructions": "Deterministic production gate. pqh_check decides PASS / PASS WITH FIXES / FAIL " +
 			"from evidence; a FAIL is a result to fix, not an error to argue with. " +
-			"Secret values are always redacted. UNKNOWN never becomes PASS.",
+			"Secret values are always redacted. UNKNOWN never becomes PASS. " +
+			"Local-trust boundary: tools act on local paths with the user's permissions; " +
+			"set PQH_MCP_ROOT in the server environment to confine paths to one tree.",
 	}
 }
 
@@ -152,9 +164,10 @@ func toolList() []map[string]any {
 	return []map[string]any{
 		{
 			"name":        "pqh_check",
-			"description": "Run the deterministic production gate on a directory. Returns the JSON findings report (schema 1.0) with verdict and exit_code. FAIL is a normal result (isError=false), not a tool error.",
+			"description": "Run the deterministic production gate on a local directory (local-trust boundary: runs with the user's filesystem permissions; confined to PQH_MCP_ROOT when that env var is set). Returns the JSON findings report (schema 1.0) with verdict and exit_code. FAIL is a normal result (isError=false), not a tool error.",
 			"inputSchema": map[string]any{
-				"type": "object",
+				"type":                 "object",
+				"additionalProperties": false,
 				"properties": map[string]any{
 					"path":     str("Directory to check (required). Must exist and be a directory."),
 					"profile":  map[string]any{"type": "string", "enum": []string{"prototype", "public", "paid"}, "description": "Gate strictness. Defaults to public; project config may only raise it."},
@@ -166,9 +179,10 @@ func toolList() []map[string]any {
 		},
 		{
 			"name":        "pqh_init",
-			"description": "Wire the gate into a project: writes the CI workflow, pre-push hook, and .pqh/config.json. Idempotent; never overwrites existing files.",
+			"description": "Wire the gate into a local project directory (local-trust boundary: writes with the user's filesystem permissions; confined to PQH_MCP_ROOT when that env var is set): writes the CI workflow, pre-push hook, and .pqh/config.json. Idempotent; never overwrites existing files or writes through symlinks.",
 			"inputSchema": map[string]any{
-				"type": "object",
+				"type":                 "object",
+				"additionalProperties": false,
 				"properties": map[string]any{
 					"path": str("Project directory (required). Must exist and be a directory."),
 				},
@@ -177,10 +191,11 @@ func toolList() []map[string]any {
 		},
 		{
 			"name":        "pqh_catalogue",
-			"description": "List every gate check with domain and severity ceiling, plus gate version and catalogue hash stamped on verdicts.",
+			"description": "List every gate check with domain and severity ceiling, plus gate version and catalogue hash stamped on verdicts. Reads no local paths.",
 			"inputSchema": map[string]any{
-				"type":       "object",
-				"properties": map[string]any{},
+				"type":                 "object",
+				"additionalProperties": false,
+				"properties":           map[string]any{},
 			},
 		},
 	}
@@ -222,14 +237,34 @@ func callTool(params json.RawMessage) (*toolResult, *rpcError) {
 	case "pqh_init":
 		return callInit(p.Arguments), nil
 	case "pqh_catalogue":
-		return callCatalogue(), nil
+		return callCatalogue(p.Arguments), nil
 	default:
 		return nil, &rpcError{codeInvalidParams, "invalid params: unknown tool " + p.Name}
 	}
 }
 
+// decodeArgs strictly decodes tool arguments: unknown keys are an
+// error, never silently ignored (a mistyped "profil" must not run
+// at the default profile while the caller believes otherwise).
+func decodeArgs(args json.RawMessage, v any) error {
+	if len(args) == 0 {
+		return fmt.Errorf("missing arguments")
+	}
+	dec := json.NewDecoder(bytes.NewReader(args))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if dec.More() {
+		return fmt.Errorf("trailing data in arguments")
+	}
+	return nil
+}
+
 // requireDir validates a tool path argument. The server never shells
-// out; paths go only to the in-process engine.
+// out; paths go only to the in-process engine. When PQH_MCP_ROOT is
+// set, the symlink-resolved path must be that directory or inside
+// it; a set-but-invalid root refuses every path (fail closed).
 func requireDir(path string) error {
 	if strings.TrimSpace(path) == "" {
 		return fmt.Errorf("path is required")
@@ -241,6 +276,29 @@ func requireDir(path string) error {
 	if !info.IsDir() {
 		return fmt.Errorf("path %q is not a directory", path)
 	}
+	root := os.Getenv("PQH_MCP_ROOT")
+	if root == "" {
+		return nil
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("PQH_MCP_ROOT is set but cannot be resolved; refusing all paths")
+	}
+	if info, err := os.Stat(resolvedRoot); err != nil || !info.IsDir() {
+		return fmt.Errorf("PQH_MCP_ROOT is set but is not a directory; refusing all paths")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("path %q: %v", path, err)
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return fmt.Errorf("path %q: %v", path, err)
+	}
+	if resolved != resolvedRoot &&
+		!strings.HasPrefix(resolved, resolvedRoot+string(filepath.Separator)) {
+		return fmt.Errorf("path %q is outside PQH_MCP_ROOT; refused", path)
+	}
 	return nil
 }
 
@@ -251,8 +309,8 @@ func callCheck(args json.RawMessage) *toolResult {
 		Quiet    bool   `json:"quiet"`
 		Baseline *bool  `json:"baseline"`
 	}
-	if len(args) == 0 || json.Unmarshal(args, &a) != nil {
-		return errorResult("pqh_check: invalid arguments (want {path, profile?, quiet?, baseline?})")
+	if err := decodeArgs(args, &a); err != nil {
+		return errorResult("pqh_check: invalid arguments (want {path, profile?, quiet?, baseline?}; unknown keys are rejected): %v", err)
 	}
 	if err := requireDir(a.Path); err != nil {
 		return errorResult("pqh_check: %v", err)
@@ -305,8 +363,8 @@ func callInit(args json.RawMessage) *toolResult {
 	var a struct {
 		Path string `json:"path"`
 	}
-	if len(args) == 0 || json.Unmarshal(args, &a) != nil {
-		return errorResult("pqh_init: invalid arguments (want {path})")
+	if err := decodeArgs(args, &a); err != nil {
+		return errorResult("pqh_init: invalid arguments (want {path}; unknown keys are rejected): %v", err)
 	}
 	if err := requireDir(a.Path); err != nil {
 		return errorResult("pqh_init: %v", err)
@@ -323,7 +381,13 @@ func callInit(args json.RawMessage) *toolResult {
 	return textResult(string(body), structured)
 }
 
-func callCatalogue() *toolResult {
+func callCatalogue(args json.RawMessage) *toolResult {
+	if len(args) > 0 {
+		var a struct{}
+		if err := decodeArgs(args, &a); err != nil {
+			return errorResult("pqh_catalogue: invalid arguments (want {}; unknown keys are rejected): %v", err)
+		}
+	}
 	type entry struct {
 		ID       string `json:"id"`
 		Domain   string `json:"domain"`

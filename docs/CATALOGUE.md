@@ -47,8 +47,8 @@ Real output on this repository itself, at the strictest profile:
 
 ```text
 $ ./pqh check . --profile paid
-Production gate: PASS  (profile: paid, score: 100/100, 144 files scanned)
-Gate version 0.5.1, catalogue 665e358340ff188c, suppressions: 0, unknowns: 0
+Production gate: PASS  (profile: paid, score: 100/100, 199 files scanned)
+Gate version 0.5.2, catalogue dd96371ee3df3bf9, suppressions: 0, unknowns: 0
 
 [security-privacy]
   INFO     PQH-SEC-001 Credential assignment in test/fixture context (downgraded, not blocking)
@@ -56,8 +56,9 @@ Gate version 0.5.1, catalogue 665e358340ff188c, suppressions: 0, unknowns: 0
            ...
 ```
 
-Two info findings, on our own tests' dummy credential assignments — visible
-and counted, not blocking, exactly as designed. Real output on the
+Info findings on our own tests' dummy credential assignments and
+testdata IaC fixtures — visible and counted, not blocking, exactly
+as designed. Real output on the
 deliberately broken fixture (`testdata/badapp`,
 trimmed — the full report lists every finding with evidence, fix, and
 source):
@@ -65,7 +66,7 @@ source):
 ```text
 $ ./pqh check testdata/badapp --profile public
 Production gate: FAIL  (profile: public, score: 39/100, 2 files scanned)
-Gate version 0.5.1, catalogue 665e358340ff188c, suppressions: 0, unknowns: 0
+Gate version 0.5.2, catalogue dd96371ee3df3bf9, suppressions: 0, unknowns: 0
 
 [security-privacy]
   CRITICAL PQH-SEC-001 Possible committed secret (hardcoded credential assignment)
@@ -88,7 +89,7 @@ And the known-good fixture:
 ```text
 $ ./pqh check testdata/goodapp --profile paid
 Production gate: PASS  (profile: paid, score: 100/100, 8 files scanned)
-Gate version 0.5.1, catalogue 665e358340ff188c, suppressions: 0, unknowns: 0
+Gate version 0.5.2, catalogue dd96371ee3df3bf9, suppressions: 0, unknowns: 0
 No findings. Deterministic checks passed; run the five-angle verification before shipping.
 ```
 
@@ -215,8 +216,8 @@ PASS WITH FIXES. Unknown config fields are rejected.
 
 ## Check catalogue (v0)
 
-46 deterministic checks in gate 0.5.1 (catalogue hash
-`665e358340ff188c`, which also covers a detection-logic version — bumped whenever detection behaviour changes, so a PASS cannot silently change meaning; the hash proves which catalogue+logic ran, not that the binary is unmodified). Catalogue severities are ceilings: calibration may emit below them (info in test context), never above. Run `./pqh catalogue` for the live list — it is the
+46 deterministic checks in gate 0.5.2 (catalogue hash
+`dd96371ee3df3bf9`, which also covers a detection-logic version — bumped whenever detection behaviour changes, so a PASS cannot silently change meaning; the hash proves which catalogue+logic ran, not that the binary is unmodified). Catalogue severities are ceilings: calibration may emit below them (info in test context), never above. Run `./pqh catalogue` for the live list — it is the
 source of truth, and any change to it changes the hash stamped on every
 verdict.
 

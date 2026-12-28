@@ -88,10 +88,53 @@ func isNextRouteFile(rel string) bool {
 	return strings.Contains("/"+rel, "/app/api/") || strings.HasPrefix(rel, "app/api/")
 }
 
-// hasAuthGuard: recognizable guard in file. Bare "session" counts
-// (task spec) except DB-session usage (session.add/commit/...),
-// which is the write itself, not a guard.
+// stripStringLiterals blanks the contents of ', ", and ` string
+// literals (preserving length and newlines), so a guard or signature
+// name that only appears inside a string — const hint = "requireAuth"
+// — cannot clear SEC-009/SEC-010. Route/write/body detection keeps
+// the original text (execute("INSERT ...") needs its string).
+func stripStringLiterals(content string) string {
+	out := []byte(content)
+	i := 0
+	for i < len(content) {
+		c := content[i]
+		if c != '"' && c != '\'' && c != '`' {
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(content) {
+			if content[j] == '\\' {
+				j += 2
+				continue
+			}
+			if content[j] == c {
+				j++
+				break
+			}
+			if content[j] == '\n' && c != '`' {
+				break
+			}
+			j++
+		}
+		if j > len(content) {
+			j = len(content)
+		}
+		for k := i + 1; k < j-1 && k < len(out); k++ {
+			if out[k] != '\n' {
+				out[k] = ' '
+			}
+		}
+		i = j
+	}
+	return string(out)
+}
+
+// hasAuthGuard: recognizable guard in file, outside string literals.
+// Bare "session" counts (task spec) except DB-session usage
+// (session.add/commit/...), which is the write itself, not a guard.
 func hasAuthGuard(content string) bool {
+	content = stripStringLiterals(content)
 	if authGuardRe.MatchString(content) || wrapperExportRe.MatchString(content) {
 		return true
 	}
@@ -295,7 +338,9 @@ func (s *scanner) checkWebhookSignature(rel, content, lower string) {
 	if body == nil {
 		return
 	}
-	if signatureRe.MatchString(content) {
+	// Signature verification must be code, not a string literal
+	// naming constructEvent.
+	if signatureRe.MatchString(stripStringLiterals(content)) {
 		return
 	}
 	// createHmac alone is not verification; with a constant-time

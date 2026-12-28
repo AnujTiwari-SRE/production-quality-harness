@@ -36,6 +36,28 @@ const MinFeedbackSamples = 10
 
 var longTokenRe = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9_\-+/=]{31,}`)
 
+// Extra secret shapes the provider patterns do not cover yet
+// (feedback reasons get committed/shared, so the guard is broad):
+// Supabase secret/personal tokens, GitLab PATs, npm tokens,
+// credential query parameters, and Authorization header values.
+var feedbackSecretRes = []*regexp.Regexp{
+	regexp.MustCompile(`sb_secret_[A-Za-z0-9_\-]{8,}`),
+	regexp.MustCompile(`sbp_[A-Za-z0-9]{16,}`),
+	regexp.MustCompile(`glpat-[A-Za-z0-9_\-]{16,}`),
+	regexp.MustCompile(`npm_[A-Za-z0-9]{16,}`),
+}
+
+// Authorization header values, checked manually below so prose
+// like "Basic authentication is missing" stays allowed: a real
+// credential token carries a digit or symbol, not just letters.
+var feedbackAuthHeaderRe = regexp.MustCompile(`(?i)\b(?:Basic|Bearer)\s+([A-Za-z0-9+/._\-]{12,}={0,2})`)
+
+var feedbackQuerySecretRe = regexp.MustCompile(`(?i)[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password)=([^&\s'"]+)`)
+
+// Short credential assignments the main patterns miss (they require
+// quoted or whole-line values of 8+ chars): "password = hunter2".
+var feedbackShortAssignRe = regexp.MustCompile(`(?i)\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|token)\s*[:=]\s*['"]?([^\s'"]{4,})`)
+
 // secretLikeReason reports whether free text looks like it contains a
 // secret value. Feedback files get committed and shared; a reason
 // must describe the finding, never paste the credential.
@@ -53,6 +75,51 @@ func secretLikeReason(s string) bool {
 	}
 	if assignmentRe.MatchString(s) || unquotedAssignRe.MatchString(s) {
 		return true
+	}
+	for _, re := range feedbackSecretRes {
+		if re.MatchString(s) {
+			return true
+		}
+	}
+	for _, m := range feedbackAuthHeaderRe.FindAllStringSubmatch(s, -1) {
+		if strings.ContainsAny(m[1], "0123456789+/=_-.") {
+			return true
+		}
+	}
+	for _, m := range feedbackQuerySecretRe.FindAllStringSubmatch(s, -1) {
+		v := m[1]
+		if placeholderValueRe.MatchString(v) || dummyValue(v) {
+			continue
+		}
+		// Short plain words ("token=expired") are prose; a value
+		// with a digit or real length is credential-shaped.
+		if len(v) >= 8 || (len(v) >= 6 && strings.ContainsAny(v, "0123456789")) {
+			return true
+		}
+	}
+	for _, m := range feedbackShortAssignRe.FindAllStringSubmatch(s, -1) {
+		v := strings.TrimRight(m[1], ".,;)")
+		if placeholderValueRe.MatchString(v) || dummyValue(v) {
+			continue
+		}
+		var digit, upper, lower, symbol bool
+		for _, r := range v {
+			switch {
+			case unicode.IsDigit(r):
+				digit = true
+			case unicode.IsUpper(r):
+				upper = true
+			case unicode.IsLower(r):
+				lower = true
+			default:
+				symbol = true
+			}
+		}
+		// "password = required" / "secret = rotated" stay allowed;
+		// digit/symbol/mixed-case or long values do not.
+		if len(v) >= 10 || (len(v) >= 6 && (digit || symbol || (upper && lower))) {
+			return true
+		}
 	}
 	for _, tok := range longTokenRe.FindAllString(s, -1) {
 		var digit, upper, lower bool
@@ -94,8 +161,16 @@ func RecordFeedback(path, checkID string, useful bool, reason string) (Feedback,
 		path = "."
 	}
 	dir := filepath.Join(path, ".pqh")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// Never append through a symlinked .pqh or onto a
+	// symlinked/FIFO leaf: a hostile tree must not redirect or
+	// hang feedback writes.
+	if err := ensureRealDir(dir); err != nil {
 		return Feedback{}, err
+	}
+	leafPath := filepath.Join(dir, "feedback.jsonl")
+	leaf, leafErr := checkRegularLeaf(leafPath)
+	if leafErr != nil && !os.IsNotExist(leafErr) {
+		return Feedback{}, leafErr
 	}
 	entry := Feedback{
 		TS:            time.Now().UTC().Format(time.RFC3339),
@@ -109,11 +184,29 @@ func RecordFeedback(path, checkID string, useful bool, reason string) (Feedback,
 	if err != nil {
 		return Feedback{}, err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "feedback.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	flags := os.O_APPEND | os.O_WRONLY
+	if os.IsNotExist(leafErr) {
+		flags |= os.O_CREATE | os.O_EXCL
+	}
+	f, err := os.OpenFile(leafPath, flags, 0o644)
+	if err != nil && os.IsExist(err) && os.IsNotExist(leafErr) {
+		// A concurrent first writer created it: re-check and append.
+		leaf, leafErr = checkRegularLeaf(leafPath)
+		if leafErr != nil {
+			return Feedback{}, leafErr
+		}
+		f, err = os.OpenFile(leafPath, os.O_APPEND|os.O_WRONLY, 0o644)
+	}
 	if err != nil {
 		return Feedback{}, err
 	}
 	defer f.Close()
+	// Verify we opened the regular file we checked (or the fresh
+	// one we just created), not a swapped-in symlink target.
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() ||
+		(leaf != nil && !os.SameFile(leaf, info)) {
+		return Feedback{}, fmt.Errorf("feedback file changed while opening; nothing written")
+	}
 	if _, err := f.Write(append(line, '\n')); err != nil {
 		return Feedback{}, err
 	}
@@ -156,7 +249,24 @@ func LoadFeedbackStats(path string) (FeedbackStats, error) {
 		Checks:        []CheckStats{},
 		Note:          statsNote,
 	}
-	f, err := os.Open(filepath.Join(path, ".pqh", "feedback.jsonl"))
+	// Lstat before open: a symlinked .pqh/leaf is refused and a
+	// FIFO/device leaf errors cleanly instead of hanging.
+	dir := filepath.Join(path, ".pqh")
+	if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return stats, fmt.Errorf("refusing to read feedback through symlinked .pqh directory")
+	}
+	leafPath := filepath.Join(dir, "feedback.jsonl")
+	leaf, err := checkRegularLeaf(leafPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return stats, nil
+		}
+		return stats, err
+	}
+	if leaf.Size() > 64<<20 {
+		return stats, fmt.Errorf("feedback file is implausibly large (%d bytes); refusing to read it", leaf.Size())
+	}
+	f, err := os.Open(leafPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return stats, nil
@@ -164,6 +274,9 @@ func LoadFeedbackStats(path string) (FeedbackStats, error) {
 		return stats, err
 	}
 	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() || !os.SameFile(leaf, info) {
+		return stats, fmt.Errorf("feedback file changed while opening; refusing to read it")
+	}
 	byCheck := map[string]*CheckStats{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)

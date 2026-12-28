@@ -6,6 +6,106 @@ begin.
 
 ## [Unreleased]
 
+## [0.5.2] — 2026-12-28
+
+Security audit fixes (behaviour breaks labelled):
+
+- **Baseline authority (BREAKING)**: `--write-baseline` now stamps
+  `created`/`expires` (90 days) and a per-entry duplicate `count`.
+  A baseline that is expired, undated, over-long, or whose entries
+  lack a positive count is invalid: CONFIG-001, not applied,
+  findings block (fail closed). Baselines written by older versions
+  must be regenerated. Extra duplicate findings beyond an entry's
+  count stay blocking; no-line findings bind to the whole file
+  content hash; stale entries are reported as an info finding.
+- **Symlink/FIFO safety**: `pqh init` refuses symlinked
+  `.github`/`.github/workflows`/`.pqh`/`.git`/`.git/hooks`
+  components and leaves (reported skipped, never written through);
+  baseline/feedback writes and reads refuse symlinked `.pqh`/leaf
+  and non-regular files (FIFO/device) instead of following or
+  hanging. Baseline writes are temp-file-plus-rename.
+- **Probe hardening**: displayed URLs strip userinfo/query/fragment
+  and redact secret-shaped path segments; transport errors are
+  classified without echoing the URL; redirects are capped at 5,
+  credential headers are stripped on cross-host/https→http hops,
+  redirects to metadata/link-local addresses are blocked, and the
+  whole probe has a 60s deadline. A service-role-shaped `--anon-key`
+  and a plain-HTTP non-loopback Supabase URL are high findings.
+- **Audit bounds**: OSV vuln IDs in evidence are sanitized/capped,
+  dependencies are capped at 20,000 (remainder UNKNOWN, never
+  silent), the audit has a 90s global deadline, and OSV redirects
+  must stay same-host/https.
+- **Output/feedback/MCP**: text reports strip control/ANSI
+  characters and cap field lengths; feedback reasons reject more
+  secret shapes (`sb_secret_`, `sbp_`, `glpat-`, `npm_`, credential
+  query parameters, Basic/Bearer values, short password
+  assignments); MCP rejects unknown argument keys and honours an
+  optional `PQH_MCP_ROOT` path allowlist. Generated/repo workflows
+  use `persist-credentials: false` and current action pins.
+- **False-PASS fixes (logic version 11, catalogue
+  `4cab213117c585c7`)**: env files in `dist/`/`build/`/`.next/`/
+  `testdata/` are now SEC-002-checked (previously clean PASS);
+  placeholder words must dominate a value to downgrade it (a long
+  real secret containing "example" stays critical); quoted
+  JSON/YAML keys, `export` unquoted, `.ENV`, `.envrc`, spaced
+  passphrases and short public-prefix secrets are detected; IaC
+  variants (compose bool spellings/names, any `docker.sock` path,
+  flow `cap_add`, Terraform public DB/admin ports, IAM service
+  wildcards, public S3 principal, Dockerfile name variants,
+  continuation-joined `curl | sh`) are detected; SEC-005 requires
+  a pattern covering `.env` itself.
+- **Authority/coverage (BREAKING)**: at `paid`, every
+  critical-severity finding (incl. IAC/COR/REL-007) is
+  unsuppressible and unbaselinable; skipped code dirs
+  (`node_modules`, `vendor`, …) cap the verdict at PASS WITH
+  FIXES / score 94 — never a clean PASS; binary assets up to
+  8 MiB are provider-pattern scanned (oversize = UNKNOWN);
+  config load refuses symlink/FIFO/trailing/duplicate-key JSON;
+  suppression paths match on `/` boundaries only and secret-like
+  reason/owner invalidates a suppression; evidence/paths are
+  secret-redacted and control-stripped at creation. DoS caps:
+  64 MiB large-lockfile scan, 256 MiB content cache, 200-entry
+  emission caps for unknowns/excepted/baselined with omitted
+  counts (verdict uses full totals).
+- **Round-3 false-PASS fixes (logic version 12, catalogue
+  `dd96371ee3df3bf9`)**: provider patterns add Supabase secret/PAT,
+  GitLab PAT, and npm tokens (source, `dist/`, `.env` under any key
+  name, binary assets; dummy-marker test downgrade consistent);
+  Terraform flat rules (`aws_security_group_rule`,
+  `aws_vpc_security_group_ingress_rule`), trailing port comments,
+  split `/1` CIDRs, more sensitive ports (2376/6443/10250/2379/
+  8200/8500), and simple GCP firewall / Azure NSG public-admin
+  patterns; compose quoted/`!!bool`/anchor/flow `privileged`,
+  `NET_ADMIN`/`SYS_PTRACE`/`SYS_MODULE` caps at any indent, and
+  podman/containerd socket mounts; download-exec via Ansible block
+  scalars, `curl | /bin/sh`, `curl | env bash`, `sh -c "$(curl …)"`,
+  and download-then-exec of the same file (checksum-verified form
+  exempt); `.gitignore` last-match-wins for `.env` (a later
+  `!.env`/`!.env*` negation re-includes it and SEC-005 fires); IaC
+  checks iterate provider-scan dirs (`dist/`/`build/`/`.next/`
+  full severity, `testdata/` info — scanning `testdata/iac-bad`
+  directly still FAILs); hardcoded credential assignments in shipped
+  JS bundles are critical (`testdata/` info); multiline assignment
+  values (next-line, template literal, Python triple-quoted) and
+  PEM blocks with blank lines / 32-char wrap are detected; shell
+  `declare -x`/`readonly`/`local` and fish `set -x` assignments and
+  bearer/signing/session key names (real-looking values only) are
+  credential-like.
+- **Baseline/probe/report hardening (BREAKING)**: an explicit
+  `--baseline` path refuses any symlinked ancestor component on
+  read and write; duplicate JSON keys and per-entry `count` above
+  1000 make a baseline invalid (not applied); stale baseline
+  entries are now a **medium** CONFIG-001 (blocks `paid`, PASS WITH
+  FIXES at `public`; previously info) with sanitized/redacted
+  evidence; baseline line binding derives the line from the
+  `path:line` evidence prefix, so colon-in-filename paths hash the
+  right line. Probe redirects to trailing-dot metadata hosts and
+  `100.100.100.200` are blocked, and a plain-HTTP non-loopback
+  Supabase URL now skips every Supabase request — the key is never
+  sent (high finding + UNKNOWN stand). Text reports count omitted
+  unknowns in the header and never print the "checks passed" tail
+  under a FAIL verdict.
+
 ## [0.5.1] — 2026-12-14
 
 Polish (logic version 10, catalogue hash `665e358340ff188c`):

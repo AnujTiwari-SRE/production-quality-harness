@@ -16,7 +16,7 @@ it. It answers one question for people shipping AI-built apps:
 **is this safe to launch, and what exactly must change before it is?**
 Not a design/UI harness; it never judges looks.
 
-**Status: v0.5.1** (framework heuristics,
+**Status: v0.5.2** (framework heuristics,
 bundle scan, OSV audit, live probe, MCP server, feedback loop, lite
 bundle — version bumps at release). Deterministic checker, eight skills
 (+ 2-skill lite bundle), installers, browser advisory pack, desktop MCP
@@ -75,7 +75,7 @@ or [GitLab](https://gitlab.com/ciago-technologies-group/production-quality-harne
 and `go build -o pqh ./cmd/pqh`; release binaries (Linux/macOS/Windows,
 amd64+arm64, SHA-256 in `checksums.txt` — verify before running) on the
 [releases page](https://github.com/AnujTiwari-SRE/production-quality-harness/releases)
-(first v0.3.0, current v0.5.1); browser chats paste the advisory pack in
+(first v0.3.0, current v0.5.2); browser chats paste the advisory pack in
 `adapters/browser/` (never a PASS).
 
 ## Sample output (real)
@@ -83,7 +83,7 @@ amd64+arm64, SHA-256 in `checksums.txt` — verify before running) on the
 ```text
 $ pqh check testdata/badapp --profile public
 Production gate: FAIL  (profile: public, score: 39/100, 2 files scanned)
-Gate version 0.5.1, catalogue 665e358340ff188c, suppressions: 0, unknowns: 0
+Gate version 0.5.2, catalogue dd96371ee3df3bf9, suppressions: 0, unknowns: 0
 
 [security-privacy]
   CRITICAL PQH-SEC-001 Possible committed secret (hardcoded credential assignment)
@@ -93,7 +93,7 @@ Gate version 0.5.1, catalogue 665e358340ff188c, suppressions: 0, unknowns: 0
 
 $ pqh check testdata/goodapp --profile paid
 Production gate: PASS  (profile: paid, score: 100/100, 8 files scanned)
-Gate version 0.5.1, catalogue 665e358340ff188c, suppressions: 0, unknowns: 0
+Gate version 0.5.2, catalogue dd96371ee3df3bf9, suppressions: 0, unknowns: 0
 No findings. Deterministic checks passed; run the five-angle verification before shipping.
 ```
 
@@ -117,7 +117,7 @@ CI examples: [docs/CATALOGUE.md](docs/CATALOGUE.md).
 | Performance & cost (1) | Very large files |
 | Infrastructure as code (16) | Terraform (public S3/SG/RDS, wildcard IAM, committed state, unencrypted, unpinned), Ansible (plaintext passwords, `no_log`, host-key checking, curl\|sh), Docker (ENV secrets, unverified downloads), compose (privileged, docker.sock, host network, public DB ports) |
 
-Catalogue hash `665e358340ff188c` (covers detection-logic version).
+Catalogue hash `dd96371ee3df3bf9` (covers detection-logic version).
 Live list: `pqh catalogue`. Detail: [docs/CATALOGUE.md](docs/CATALOGUE.md).
 How each domain is measured, and against which published practice:
 [docs/MEASUREMENT.md](docs/MEASUREMENT.md)
@@ -146,13 +146,13 @@ rules, the conveyor model, self-healing, and five-angle verification:
 
 ## Honest status and limitations
 
-**Built and tested (v0.5.1):** 46-check engine
+**Built and tested (v0.5.2):** 46-check engine
 (incl. 16 IaC, framework heuristics warn-first, bundle scan), `pqh init`,
 `pqh probe`, opt-in `--audit-deps`, `--quiet`, baseline ratchet, MCP
 server, `pqh feedback`/`stats` (Tricorder thresholds, never auto-demote),
 lite bundle, profiles/suppressions/UNKNOWN semantics, JSON contract v1.0;
 eight skills; installers; browser pack; CI on three platforms. This repo
-passes its own gate at `paid` (PASS 100/100, 187 files scanned,
+passes its own gate at `paid` (PASS 100/100, 199 files scanned,
 0 suppressions, 0 unknowns, info findings on our own test dummies only).
 Evidence and the 4-angle audit: [docs/EVIDENCE.md](docs/EVIDENCE.md).
 Calibration on 17 real public repos: [docs/CALIBRATION.md](docs/CALIBRATION.md). Founder evaluation:

@@ -151,7 +151,7 @@ func TestInitWritesAndSkips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(wf), "actions/checkout@11d5960a326750d5838078e36cf38b85af677262") {
+	if !strings.Contains(string(wf), "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1") {
 		t.Error("init workflow actions are not SHA-pinned to the repo pins")
 	}
 	// Second run: everything skipped, existing content untouched.

@@ -6,7 +6,10 @@
 // is computed from severities and the active profile only.
 package finding
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // SchemaVersion is the findings JSON contract version. Bump the minor
 // version for additive fields, the major version for breaking changes.
@@ -166,10 +169,17 @@ type Report struct {
 	FilesSeen    int `json:"files_seen"`
 	// SkippedDirs lists directories not content-scanned (dependency,
 	// VCS, cache trees); dist/build/testdata are provider-scanned.
+	// A skipped code directory (node_modules, vendor, target,
+	// coverage, .venv, __pycache__) caps the verdict at PASS WITH
+	// FIXES and the score at 94: unscanned code is never a clean
+	// PASS. A skipped .git directory alone does not cap — every
+	// real checkout has one and it holds no working-tree code.
 	SkippedDirs []string `json:"skipped_dirs"`
 	// UnscannedFiles counts known-safe binary assets (images, fonts,
-	// media) that were not content-scanned. Text-like binaries are
-	// UNKNOWNs instead, never silently skipped.
+	// media) that were not provider-pattern scanned because they
+	// exceed the binary-scan size cap (those are also UNKNOWNs).
+	// Binary assets within the cap are provider-scanned and count in
+	// ScannedFiles. Text-like binaries are UNKNOWNs, never skipped.
 	UnscannedFiles int               `json:"unscanned_files"`
 	Counts         map[Severity]int  `json:"counts"`
 	Findings       []Finding         `json:"findings"`
@@ -181,6 +191,13 @@ type Report struct {
 	// FindingsOmitted counts findings beyond the per-check emission
 	// cap, by check ID. Counts above always include them.
 	FindingsOmitted map[string]int `json:"findings_omitted,omitempty"`
+	// UnknownsOmitted / ExceptedOmitted / BaselinedOmitted count
+	// entries beyond the emission caps for those lists. The verdict,
+	// score, SuppressedCount, and BaselinedCount always use the full
+	// totals; only the emitted lists are capped, never silently.
+	UnknownsOmitted  int `json:"unknowns_omitted,omitempty"`
+	ExceptedOmitted  int `json:"excepted_omitted,omitempty"`
+	BaselinedOmitted int `json:"baselined_omitted,omitempty"`
 	// Baselined findings (additive, schema 1.0): pre-existing
 	// findings recorded in .pqh/baseline.json. They do not block
 	// (except critical secret/auth checks at paid, which are never
@@ -247,8 +264,14 @@ func VerdictFor(findings []Finding, p Profile) Verdict {
 //     downgrades PASS to PASS WITH FIXES elsewhere — skipped is never
 //     silently passed;
 //   - active suppressions downgrade a clean PASS to PASS WITH FIXES, so
-//     "PASS with 3 suppressions" can never masquerade as a clean PASS.
-func VerdictForReport(findings []Finding, unknowns []Unknown, suppressed int, p Profile) Verdict {
+//     "PASS with 3 suppressions" can never masquerade as a clean PASS;
+//   - a skipped code directory (see HasSkippedCodeDir) likewise caps
+//     the verdict at PASS WITH FIXES at every profile: code the scan
+//     never read cannot be part of a clean PASS.
+//
+// skippedDirs is variadic so existing callers (probe) keep compiling
+// unchanged; the tree scanner passes Report.SkippedDirs.
+func VerdictForReport(findings []Finding, unknowns []Unknown, suppressed int, p Profile, skippedDirs ...[]string) Verdict {
 	verdict := VerdictPass
 	for _, f := range findings {
 		if p.Blocking(f.Severity) {
@@ -267,19 +290,52 @@ func VerdictForReport(findings []Finding, unknowns []Unknown, suppressed int, p 
 	if suppressed > 0 && verdict == VerdictPass {
 		verdict = VerdictPassWithFixes
 	}
+	if verdict == VerdictPass && hasSkippedCodeDir(skippedDirs) {
+		verdict = VerdictPassWithFixes
+	}
 	return verdict
+}
+
+// HasSkippedCodeDir reports whether a skipped-directory list holds a
+// code directory whose contents were not scanned. .git is excluded:
+// it is version-control metadata present in every checkout, not
+// working-tree code. Every other skipped directory (node_modules,
+// vendor, target, coverage, .venv, __pycache__, ...) counts.
+func HasSkippedCodeDir(skippedDirs []string) bool {
+	for _, dir := range skippedDirs {
+		base := dir
+		if idx := strings.LastIndex(base, "/"); idx >= 0 {
+			base = base[idx+1:]
+		}
+		if base != "" && base != ".git" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSkippedCodeDir(groups [][]string) bool {
+	for _, g := range groups {
+		if HasSkippedCodeDir(g) {
+			return true
+		}
+	}
+	return false
 }
 
 // ScoreForReport applies the documented caps on top of ScoreFor so a
 // FAIL never displays 100 and incomplete coverage is visible in the
-// score: unknowns cap at 89, active suppressions cap at 94, and a
-// FAIL verdict caps at 74.
-func ScoreForReport(findings []Finding, unknowns []Unknown, suppressed int, verdict Verdict) int {
+// score: unknowns cap at 89, active suppressions and skipped code
+// directories cap at 94, and a FAIL verdict caps at 74.
+func ScoreForReport(findings []Finding, unknowns []Unknown, suppressed int, verdict Verdict, skippedDirs ...[]string) int {
 	score := ScoreFor(findings)
 	if len(unknowns) > 0 && score > 89 {
 		score = 89
 	}
 	if suppressed > 0 && score > 94 {
+		score = 94
+	}
+	if hasSkippedCodeDir(skippedDirs) && score > 94 {
 		score = 94
 	}
 	if verdict == VerdictFail && score > 74 {

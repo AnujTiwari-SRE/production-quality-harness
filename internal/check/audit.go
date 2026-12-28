@@ -12,10 +12,12 @@ package check
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,11 +25,61 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/AnujTiwari-SRE/production-quality-harness/internal/finding"
 )
 
 const defaultOSVEndpoint = "https://api.osv.dev/v1/querybatch"
+
+// Audit bounds (audit fixes): a hostile lockfile/OSV response must
+// not make the audit unbounded. Beyond maxAuditDeps the remainder
+// is UNKNOWN, never silently skipped; the whole audit has a
+// global deadline on top of the per-request timeout; OSV
+// responses may not redirect cross-host or downgrade to plain
+// HTTP (except a loopback test endpoint staying loopback).
+const maxAuditDeps = 20000
+
+var auditGlobalTimeout = 90 * time.Second
+
+const (
+	maxOSVVulnIDsShown = 20
+	maxOSVVulnIDLen    = 64
+)
+
+// cleanAuditField sanitizes an attacker-controlled string
+// (lockfile name/version, OSV id) for evidence: control characters
+// become spaces and the length is capped.
+func cleanAuditField(s string, max int) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsControl(r) || r == 0x7f {
+			b.WriteRune(' ')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return truncateRunes(strings.TrimSpace(b.String()), max)
+}
+
+// cleanOSVID keeps only the characters real advisory IDs use.
+func cleanOSVID(id string) string {
+	var b strings.Builder
+	for _, r := range id {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+			r == '-' || r == '_' || r == '.' || r == ':' {
+			b.WriteRune(r)
+		}
+	}
+	out := b.String()
+	if runes := []rune(out); len(runes) > maxOSVVulnIDLen {
+		out = string(runes[:maxOSVVulnIDLen])
+	}
+	if out == "" {
+		out = "(malformed id)"
+	}
+	return out
+}
 
 type depRef struct {
 	Ecosystem string
@@ -40,12 +92,17 @@ func (s *scanner) collectDeps() ([]depRef, []string) {
 	seen := map[string]bool{}
 	var deps []depRef
 	var problems []string
+	overflow := 0
 	add := func(d depRef) {
 		if d.Name == "" || d.Version == "" {
 			return
 		}
 		key := d.Ecosystem + "|" + d.Name + "|" + d.Version
 		if seen[key] {
+			return
+		}
+		if len(deps) >= maxAuditDeps {
+			overflow++
 			return
 		}
 		seen[key] = true
@@ -90,6 +147,11 @@ func (s *scanner) collectDeps() ([]depRef, []string) {
 			d.Source = f.rel
 			add(d)
 		}
+	}
+	if overflow > 0 {
+		problems = append(problems, fmt.Sprintf(
+			"%d dependencies beyond the %d-dependency audit cap were not audited; CVE status for the remainder is unverified",
+			overflow, maxAuditDeps))
 	}
 	sort.Slice(deps, func(i, j int) bool {
 		if deps[i].Ecosystem != deps[j].Ecosystem {
@@ -196,13 +258,18 @@ func parseRequirements(content string) []depRef {
 // exceed it, and an unparsed lockfile must not become a silent pass.
 // UTF-16 BOM lockfiles decode the same way as scanned text.
 func (s *scanner) readAuditFile(rel string) (string, bool) {
+	// Lstat before open: a FIFO/device lockfile must error, never hang.
+	leaf, err := checkRegularLeaf(filepath.Join(s.root, filepath.FromSlash(rel)))
+	if err != nil {
+		return "", false
+	}
 	f, err := os.Open(filepath.Join(s.root, filepath.FromSlash(rel)))
 	if err != nil {
 		return "", false
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 32<<20 {
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(leaf, info) || info.Size() > 32<<20 {
 		return "", false
 	}
 	data, err := io.ReadAll(io.LimitReader(f, 32<<20))
@@ -514,16 +581,57 @@ func (s *scanner) checkAuditDeps(opts Options) {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	client := opts.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: timeout}
+	if u, err := url.Parse(endpoint); err != nil || u.Host == "" ||
+		(u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackHost(u.Hostname()))) {
+		s.auditUnknown(fmt.Errorf("OSV endpoint must be https (loopback http allowed for tests); dependency inventory not sent"))
+		return
 	}
+	base := opts.HTTPClient
+	if base == nil {
+		base = &http.Client{Timeout: timeout}
+	}
+	// Clone so the redirect policy never mutates a caller's client.
+	// Redirects: same host only, never https→http, at most 5 hops;
+	// the query payload (dependency inventory) must not be bounced
+	// to another origin.
+	client := *base
+	origRedirect := base.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return fmt.Errorf("too many OSV redirects")
+		}
+		prev := via[len(via)-1].URL
+		if !strings.EqualFold(prev.Host, req.URL.Host) {
+			return fmt.Errorf("OSV redirect to a different host refused")
+		}
+		if prev.Scheme == "https" && req.URL.Scheme != "https" {
+			return fmt.Errorf("OSV redirect downgrading https refused")
+		}
+		if req.URL.Scheme == "http" && !isLoopbackHost(req.URL.Hostname()) {
+			return fmt.Errorf("OSV redirect to plain http refused")
+		}
+		if origRedirect != nil {
+			return origRedirect(req, via)
+		}
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), auditGlobalTimeout)
+	defer cancel()
 	deps, problems := s.collectDeps()
 	for _, p := range problems {
 		s.unknowns = append(s.unknowns, finding.Unknown{
 			CheckID: "PQH-REL-007",
-			Reason:  "dependency audit could not parse " + p,
+			Reason:  "dependency audit: " + cleanAuditField(p, 300),
 		})
+	}
+	if len(deps) > maxAuditDeps {
+		// Defence in depth; collectDeps already caps and reports.
+		s.unknowns = append(s.unknowns, finding.Unknown{
+			CheckID: "PQH-REL-007",
+			Reason: fmt.Sprintf("dependency audit capped at %d dependencies; %d not audited, CVE status unverified",
+				maxAuditDeps, len(deps)-maxAuditDeps),
+		})
+		deps = deps[:maxAuditDeps]
 	}
 	if len(deps) == 0 {
 		s.unknowns = append(s.unknowns, finding.Unknown{
@@ -547,15 +655,16 @@ func (s *scanner) checkAuditDeps(opts Options) {
 			s.auditUnknown(err)
 			return
 		}
-		req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(payload))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 		if err != nil {
-			s.auditUnknown(err)
+			s.auditUnknown(fmt.Errorf("could not build OSV request"))
 			return
 		}
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := client.Do(req)
 		if err != nil {
-			s.auditUnknown(fmt.Errorf("OSV query failed (offline/unreachable?): %w", err))
+			// Classified, never the raw error (it embeds the URL).
+			s.auditUnknown(fmt.Errorf("OSV query failed: %s (offline/unreachable?)", classifyProbeError(err)))
 			return
 		}
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
@@ -585,17 +694,27 @@ func (s *scanner) checkAuditDeps(opts Options) {
 			sev := finding.SeverityLow
 			var ids []string
 			for _, v := range result.Vulns {
-				ids = append(ids, v.ID)
+				ids = append(ids, cleanOSVID(v.ID))
 				if osvSeverity(v).Rank() > sev.Rank() {
 					sev = osvSeverity(v)
 				}
 			}
 			sort.Strings(ids)
+			shownIDs := ids
+			more := ""
+			if len(ids) > maxOSVVulnIDsShown {
+				shownIDs = ids[:maxOSVVulnIDsShown]
+				more = fmt.Sprintf(" (+%d more)", len(ids)-maxOSVVulnIDsShown)
+			}
+			name := cleanAuditField(d.Name, 120)
 			s.addPath("PQH-REL-007", sev,
 				"Dependency has known vulnerabilities (OSV)",
 				d.Source,
-				fmt.Sprintf("%s: %s %s@%s matches OSV record(s) %s", d.Source, d.Ecosystem, d.Name, d.Version, strings.Join(ids, ", ")),
-				"Upgrade "+d.Name+" to a fixed version (see the OSV record for fixed ranges), re-run tests, and re-run pqh check --audit-deps.",
+				fmt.Sprintf("%s: %s %s@%s matches OSV record(s) %s%s",
+					cleanAuditField(d.Source, 200), cleanAuditField(d.Ecosystem, 40),
+					name, cleanAuditField(d.Version, 80),
+					strings.Join(shownIDs, ", "), more),
+				"Upgrade "+name+" to a fixed version (see the OSV record for fixed ranges), re-run tests, and re-run pqh check --audit-deps.",
 				"OSV.dev vulnerability database; Google SRE / Microsoft SDL (paraphrased): patch known-vulnerable dependencies before launch")
 		}
 	}
@@ -604,6 +723,6 @@ func (s *scanner) checkAuditDeps(opts Options) {
 func (s *scanner) auditUnknown(err error) {
 	s.unknowns = append(s.unknowns, finding.Unknown{
 		CheckID: "PQH-REL-007",
-		Reason:  "dependency CVE audit could not complete: " + err.Error() + "; CVE status unverified, never silently passed",
+		Reason:  "dependency CVE audit could not complete: " + cleanAuditField(err.Error(), 300) + "; CVE status unverified, never silently passed",
 	})
 }

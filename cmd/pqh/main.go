@@ -15,6 +15,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/AnujTiwari-SRE/production-quality-harness/internal/check"
 	"github.com/AnujTiwari-SRE/production-quality-harness/internal/finding"
@@ -217,20 +218,53 @@ func runCheck(args []string) int {
 	return report.Verdict.ExitCode()
 }
 
+// sanitizeText makes an attacker-controlled string (file path,
+// evidence, suppression reason, probe note…) safe for a terminal:
+// ESC/control characters (including newlines inside a field, ANSI
+// sequences, and bidi overrides) become spaces and the length is
+// capped, so scanned content cannot forge report lines or repaint
+// the verdict. JSON output is unchanged (encoding/json escapes).
+func sanitizeText(s string, max int) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case unicode.IsControl(r) || r == 0x7f ||
+			(r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069):
+			b.WriteRune(' ')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	out := strings.TrimSpace(b.String())
+	if runes := []rune(out); len(runes) > max {
+		out = string(runes[:max]) + "…[truncated]"
+	}
+	return out
+}
+
 func printReport(w io.Writer, r *finding.Report, quiet bool) {
 	fmt.Fprintf(w, "Production gate: %s  (profile: %s, score: %d/100, %d files scanned)\n",
-		r.Verdict, r.Profile, r.Score, r.ScannedFiles)
-	fmt.Fprintf(w, "Gate version %s, catalogue %s, suppressions: %d, unknowns: %d\n",
-		r.GateVersion, r.CatalogueHash, r.SuppressedCount, len(r.Unknowns))
+		sanitizeText(string(r.Verdict), 40), sanitizeText(string(r.Profile), 40), r.Score, r.ScannedFiles)
+	unknownsTotal := len(r.Unknowns) + r.UnknownsOmitted
+	if r.UnknownsOmitted > 0 {
+		fmt.Fprintf(w, "Gate version %s, catalogue %s, suppressions: %d, unknowns: %d (%d omitted from listing)\n",
+			sanitizeText(r.GateVersion, 40), sanitizeText(r.CatalogueHash, 80), r.SuppressedCount, unknownsTotal, r.UnknownsOmitted)
+	} else {
+		fmt.Fprintf(w, "Gate version %s, catalogue %s, suppressions: %d, unknowns: %d\n",
+			sanitizeText(r.GateVersion, 40), sanitizeText(r.CatalogueHash, 80), r.SuppressedCount, unknownsTotal)
+	}
 	fmt.Fprintf(w, "Coverage: %d files seen, %d content-scanned, %d unscanned binary assets, skipped dirs: %s\n",
-		r.FilesSeen, r.ScannedFiles, r.UnscannedFiles, strings.Join(r.SkippedDirs, ", "))
+		r.FilesSeen, r.ScannedFiles, r.UnscannedFiles, sanitizeText(strings.Join(r.SkippedDirs, ", "), 500))
 	for id, n := range r.FindingsOmitted {
-		fmt.Fprintf(w, "  note: %d further %s findings omitted from listing (counts include them)\n", n, id)
+		fmt.Fprintf(w, "  note: %d further %s findings omitted from listing (counts include them)\n", n, sanitizeText(id, 80))
 	}
 	for _, u := range r.Unknowns {
-		fmt.Fprintf(w, "  UNKNOWN %s: %s\n", u.CheckID, u.Reason)
+		fmt.Fprintf(w, "  UNKNOWN %s: %s\n", sanitizeText(u.CheckID, 80), sanitizeText(u.Reason, 1000))
 	}
-	if len(r.Findings) == 0 && len(r.Baselined) == 0 {
+	if len(r.Findings) == 0 && len(r.Baselined) == 0 && r.Verdict == finding.VerdictPass {
+		// Only a clean PASS gets the passed tail: under FAIL (or
+		// PASS WITH FIXES from unknowns/suppressions) it would
+		// contradict the verdict.
 		fmt.Fprintln(w, "No findings. Deterministic checks passed; run the five-angle verification before shipping.")
 	}
 	shown := r.Findings
@@ -267,16 +301,16 @@ func printReport(w io.Writer, r *finding.Report, quiet bool) {
 	}
 	sort.Strings(order)
 	for _, domain := range order {
-		fmt.Fprintf(w, "\n[%s]\n", domain)
+		fmt.Fprintf(w, "\n[%s]\n", sanitizeText(domain, 80))
 		for _, f := range domains[domain] {
-			fmt.Fprintf(w, "  %-8s %s %s\n", strings.ToUpper(string(f.Severity)), f.ID, f.Title)
-			fmt.Fprintf(w, "           evidence: %s\n", f.Evidence)
-			fmt.Fprintf(w, "           fix: %s\n", f.Remediation)
-			fmt.Fprintf(w, "           source: %s\n", f.Source)
+			fmt.Fprintf(w, "  %-8s %s %s\n", sanitizeText(strings.ToUpper(string(f.Severity)), 20), sanitizeText(f.ID, 80), sanitizeText(f.Title, 300))
+			fmt.Fprintf(w, "           evidence: %s\n", sanitizeText(f.Evidence, 1000))
+			fmt.Fprintf(w, "           fix: %s\n", sanitizeText(f.Remediation, 1000))
+			fmt.Fprintf(w, "           source: %s\n", sanitizeText(f.Source, 500))
 		}
 	}
 	for _, ex := range r.Excepted {
-		fmt.Fprintf(w, "\nSuppressed %s (%s) until %s: %s\n", ex.Finding.ID, ex.Finding.Evidence, ex.Expires, ex.Reason)
+		fmt.Fprintf(w, "\nSuppressed %s (%s) until %s: %s\n", sanitizeText(ex.Finding.ID, 80), sanitizeText(ex.Finding.Evidence, 1000), sanitizeText(ex.Expires, 40), sanitizeText(ex.Reason, 500))
 	}
 	if r.BaselineWritten {
 		fmt.Fprintln(w, "\nBaseline written to .pqh/baseline.json (ratchet: only new findings block from now on).")
@@ -292,8 +326,8 @@ func printReport(w io.Writer, r *finding.Report, quiet bool) {
 			len(r.Baselined), critHigh)
 		if !quiet {
 			for _, f := range r.Baselined {
-				fmt.Fprintf(w, "  BASELINED %-8s %s %s\n", strings.ToUpper(string(f.Severity)), f.ID, f.Title)
-				fmt.Fprintf(w, "           evidence: %s\n", f.Evidence)
+				fmt.Fprintf(w, "  BASELINED %-8s %s %s\n", sanitizeText(strings.ToUpper(string(f.Severity)), 20), sanitizeText(f.ID, 80), sanitizeText(f.Title, 300))
+				fmt.Fprintf(w, "           evidence: %s\n", sanitizeText(f.Evidence, 1000))
 			}
 		}
 	}
@@ -374,19 +408,19 @@ func runProbe(args []string) int {
 		return result.Verdict.ExitCode()
 	}
 	fmt.Printf("Production probe: %s  (profile: %s, score: %d/100, target: %s)\n",
-		result.Verdict, result.Profile, result.Score, result.Target)
-	fmt.Printf("Gate version %s, catalogue %s, unknowns: %d\n", result.ToolVersion, result.CatalogueHash, len(result.Unknowns))
+		sanitizeText(string(result.Verdict), 40), sanitizeText(string(result.Profile), 40), result.Score, sanitizeText(result.Target, 500))
+	fmt.Printf("Gate version %s, catalogue %s, unknowns: %d\n", sanitizeText(result.ToolVersion, 40), sanitizeText(result.CatalogueHash, 80), len(result.Unknowns))
 	for _, n := range result.Notes {
-		fmt.Println("  note:", n)
+		fmt.Println("  note:", sanitizeText(n, 1000))
 	}
 	for _, u := range result.Unknowns {
-		fmt.Printf("  UNKNOWN %s: %s\n", u.CheckID, u.Reason)
+		fmt.Printf("  UNKNOWN %s: %s\n", sanitizeText(u.CheckID, 80), sanitizeText(u.Reason, 1000))
 	}
 	for _, f := range result.Findings {
-		fmt.Printf("\n  %-8s %s %s\n", strings.ToUpper(string(f.Severity)), f.ID, f.Title)
-		fmt.Printf("           evidence: %s\n", f.Evidence)
-		fmt.Printf("           fix: %s\n", f.Remediation)
-		fmt.Printf("           source: %s\n", f.Source)
+		fmt.Printf("\n  %-8s %s %s\n", sanitizeText(strings.ToUpper(string(f.Severity)), 20), sanitizeText(f.ID, 80), sanitizeText(f.Title, 300))
+		fmt.Printf("           evidence: %s\n", sanitizeText(f.Evidence, 1000))
+		fmt.Printf("           fix: %s\n", sanitizeText(f.Remediation, 1000))
+		fmt.Printf("           source: %s\n", sanitizeText(f.Source, 500))
 	}
 	if len(result.Findings) == 0 && len(result.Unknowns) == 0 {
 		fmt.Println("No probe findings. Live checks passed; static gate and five-angle verification still apply.")

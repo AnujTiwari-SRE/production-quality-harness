@@ -77,11 +77,12 @@ func TestS3BinaryTextFileIsUnknown(t *testing.T) {
 	if !found || r.Verdict != finding.VerdictFail {
 		t.Errorf("binary .js must UNKNOWN+FAIL paid; unknowns=%+v verdict=%s", r.Unknowns, r.Verdict)
 	}
-	// Known-safe asset: unscanned count, no unknown.
+	// Known-safe asset within the binary-scan cap: provider-pattern
+	// scanned (counts as scanned, not unscanned), no unknown.
 	dir2 := seedTree(t, map[string]string{"assets/logo.png": "\x89PNG\x00\x01\x02"})
 	r2, _ := Run(dir2, finding.ProfilePaid)
-	if r2.UnscannedFiles != 1 || len(r2.Unknowns) != 0 {
-		t.Errorf("png should be unscanned info; unscanned=%d unknowns=%+v", r2.UnscannedFiles, r2.Unknowns)
+	if r2.UnscannedFiles != 0 || len(r2.Unknowns) != 0 {
+		t.Errorf("png should be binary-scanned clean; unscanned=%d unknowns=%+v", r2.UnscannedFiles, r2.Unknowns)
 	}
 }
 
