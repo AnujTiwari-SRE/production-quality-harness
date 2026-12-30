@@ -82,6 +82,7 @@ sonarqube:
     - if: $CI_PIPELINE_SOURCE == "web"
   before_script:
     - apt-get update -qq && apt-get install -y -qq curl unzip python3 openssl >/dev/null
+    - mkdir -p sonar-report && touch sonar-report/.keep
   script:
     - go test -coverprofile=coverage.out ./...
     - |
@@ -92,11 +93,17 @@ sonarqube:
         if [ "$i" = "60" ]; then echo "SonarQube did not come UP in 10 minutes (UNKNOWN, not PASS)"; exit 1; fi
         sleep 10
       done
-      new_pass="$(openssl rand -base64 24)"
-      curl -fsS -u "admin:admin" -X POST "$SONAR_HOST_URL/api/users/change_password" \
-        --data-urlencode "login=admin" \
-        --data-urlencode "previousPassword=admin" \
-        --data-urlencode "password=$new_pass" >/dev/null
+      # Alphanumeric only: some SonarQube versions reject symbols in
+      # the admin password via this endpoint (400 on GitLab runner).
+      new_pass="$(openssl rand -hex 24)"
+      for i in $(seq 1 12); do
+        if curl -fsS -u "admin:admin" -X POST "$SONAR_HOST_URL/api/users/change_password" \
+          --data-urlencode "login=admin" \
+          --data-urlencode "previousPassword=admin" \
+          --data-urlencode "password=$new_pass" >/dev/null 2>/tmp/sonar-err; then break; fi
+        if [ "$i" = "12" ]; then echo "admin password rotation failed:"; cat /tmp/sonar-err; exit 1; fi
+        sleep 10
+      done
       SONAR_TOKEN="$(curl -fsS -u "admin:$new_pass" -X POST "$SONAR_HOST_URL/api/user_tokens/generate" \
         --data-urlencode "name=ci-ephemeral" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
       export SONAR_TOKEN
@@ -163,6 +170,9 @@ zap-baseline:
         if [ "$i" = "30" ]; then echo "docs server did not come up (UNKNOWN, not PASS)"; exit 1; fi
         sleep 1
       done
+    # ZAP refuses file options unless /zap/wrk is mounted; point it
+    # at the project dir so reports land in the artifact paths.
+    - rm -rf /zap/wrk && ln -s "$CI_PROJECT_DIR" /zap/wrk
     - zap-baseline.py -t http://127.0.0.1:8080/demo.html -I -r zap-report.html -J zap-report.json
   artifacts:
     when: always

@@ -60,7 +60,7 @@ jobs:
           done
           # Default admin/admin exists only inside this ephemeral job;
           # rotate it to a random value before anything else.
-          new_pass="$(openssl rand -base64 24)"
+          new_pass="$(openssl rand -hex 24)"
           echo "::add-mask::$new_pass"
           curl -fsS -u "admin:admin" -X POST "$SONAR_HOST_URL/api/users/change_password" \
             --data-urlencode "login=admin" \

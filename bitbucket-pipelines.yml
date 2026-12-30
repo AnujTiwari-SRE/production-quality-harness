@@ -60,7 +60,7 @@ pipelines:
                 if [ "$i" = "60" ]; then echo "SonarQube did not come UP (UNKNOWN, not PASS)"; exit 1; fi
                 sleep 10
               done
-              new_pass="$(openssl rand -base64 24)"
+              new_pass="$(openssl rand -hex 24)"
               curl -fsS -u "admin:admin" -X POST "$SONAR_HOST_URL/api/users/change_password" --data-urlencode "login=admin" --data-urlencode "previousPassword=admin" --data-urlencode "password=$new_pass" >/dev/null
               SONAR_TOKEN="$(curl -fsS -u "admin:$new_pass" -X POST "$SONAR_HOST_URL/api/user_tokens/generate" --data-urlencode "name=ci-ephemeral" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
               export SONAR_TOKEN
@@ -75,6 +75,7 @@ pipelines:
           script:
             - python3 -m http.server 8080 --directory docs --bind 127.0.0.1 &
             - sleep 2
+            - rm -rf /zap/wrk && ln -s "$BITBUCKET_CLONE_DIR" /zap/wrk
             - zap-baseline.py -t http://127.0.0.1:8080/demo.html -I -r zap-report.html -J zap-report.json
           artifacts:
             - zap-report.html
