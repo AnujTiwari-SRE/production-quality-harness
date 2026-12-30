@@ -2,11 +2,16 @@ name: SonarQube
 
 # Scanner-only against the ONE shared Ciago SonarQube server (see
 # CIAGO-SONARQUBE-GUIDE-FOR-AGENTS.md). Never run a per-repo/ephemeral
-# SonarQube server here. pqh is not yet a project on the shared
-# server: creating ciago-production-quality-harness + its analysis
-# token needs Anuj's approval, hosted CI cannot reach the loopback
-# server until his Cloudflare Tunnel step, and SONAR_HOST_URL /
-# SONAR_TOKEN secrets are not set yet.
+# SonarQube server here. Project ciago-production-quality-harness
+# exists (private, verified 2026-12-30). Route 1 (Anuj, 2026-12-30):
+# real scans run VM-locally (127.0.0.1:19001, token from
+# /opt/sonarqube/tokens/ciago-production-quality-harness.token) on
+# main+schedule only, never fork PR code on the VM. Hosted CI
+# cannot reach the loopback server — Cloudflare Access OTP cannot
+# work for a CI scanner — so this job stays gated UNKNOWN-neutral
+# and Sonar is NOT a required check until one real VM-local scan
+# is proven. (SONAR_HOST_URL/SONAR_TOKEN secrets would also enable
+# this hosted job if a CI-reachable route ever exists.)
 #
 # Trade-off, labelled: while either secret is absent this job prints
 # a loud UNKNOWN warning and exits neutrally instead of failing —
@@ -16,9 +21,8 @@ name: SonarQube
 # runs. Once configured, analysis failure or BLOCKER/CRITICAL issues
 # FAIL the job. Heavy job: main pushes, PRs (required check), weekly, manual.
 
-# Required status check on main (context: sonarqube) — must report
-# on PRs. Until configured it passes neutral-UNKNOWN (see above):
-# required, but not yet scanning.
+# NOT a required status check yet (Route 1): reports on PRs as
+# neutral-UNKNOWN until a real VM-local scan is proven.
 on:
   push:
     branches: [main]
@@ -49,7 +53,7 @@ jobs:
         id: config
         run: |
           if [ -z "$SONAR_HOST_URL" ] || [ -z "$SONAR_TOKEN" ]; then
-            echo "::warning::SonarQube UNKNOWN — not configured (shared server, project+token pending Anuj, tunnel pending), NOT a PASS. No scan ran."
+            echo "::warning::SonarQube UNKNOWN — hosted CI not configured (Route 1: VM-local scan pending proof), NOT a PASS. No scan ran."
             echo "configured=false" >> "$GITHUB_OUTPUT"
           else
             echo "::add-mask::$SONAR_TOKEN"
@@ -67,8 +71,7 @@ jobs:
       - name: Coverage profile for SonarQube
         if: steps.config.outputs.configured == 'true'
         run: go test -coverprofile=coverage.out ./...
-      # Project settings live in sonar-project.properties (proposed
-      # key ciago-production-quality-harness, not yet created).
+      # Project settings live in sonar-project.properties.
       - name: SonarQube analysis (shared server)
         if: steps.config.outputs.configured == 'true'
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0

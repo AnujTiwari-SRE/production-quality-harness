@@ -7,19 +7,20 @@ begin.
 ## [Unreleased]
 
 - **CI: SonarQube + OWASP ZAP** (main pushes, pull requests,
-  weekly, manual; both are required status checks on `main` —
-  Sonar required-but-UNKNOWN until configured, ZAP a real scan). SonarQube is scanner-only against the ONE shared Ciago
+  weekly, manual; ZAP is a required status check on `main`
+  (real scan), Sonar is not required yet — Route 1 below). SonarQube is scanner-only against the ONE shared Ciago
   SonarQube server (corrected 2026-12-30 per the shared-server
   guide; an ephemeral in-job server ran once on 2026-12-30 and
   found 0 issues — dated evidence, not ongoing coverage). pqh is
-  not yet a project on the shared server: project
-  `ciago-production-quality-harness` + token creation pending
-  Anuj's approval, Cloudflare Tunnel pending, and masked
-  `SONAR_HOST_URL`/`SONAR_TOKEN` CI secrets not set, so the Sonar
-  job currently reports UNKNOWN (loud warning, neutral exit —
-  never a PASS, no scan ran). Once configured, analysis failure
-  or BLOCKER/CRITICAL issues fail the job with the report as an
-  artifact. `sonar-project.properties` carries the proposed key. ZAP baseline scans
+  project `ciago-production-quality-harness` exists (private,
+  verified 2026-12-30). Route 1 (Anuj, 2026-12-30): real scans
+  run VM-locally (127.0.0.1:19001, VM token file) on main+schedule
+  only, never fork PR code on the VM; hosted CI cannot reach the
+  loopback server (Cloudflare Access OTP cannot work for a CI
+  scanner), so the hosted Sonar job reports UNKNOWN (loud
+  warning, neutral exit — never a PASS, no scan ran) and Sonar
+  becomes a required check only after one real VM-local scan is
+  proven. `sonar-project.properties` carries the confirmed key. ZAP baseline scans
   `docs/demo.html` served locally — docs-page DAST only, labelled as
   such, because pqh itself has no web server; FAIL-level alerts fail
   the job, WARNs stay in the report. GitHub + GitLab run both;

@@ -49,15 +49,14 @@ pipelines:
           script:
             # Scanner-only against the ONE shared Ciago SonarQube
             # server; never an ephemeral per-repo server. Project
-            # ciago-production-quality-harness + token pending
-            # Anuj's approval, tunnel pending, secured repository
-            # variables SONAR_HOST_URL/SONAR_TOKEN not set yet:
+            # ciago-production-quality-harness exists (2026-12-30);
+            # Route 1 = VM-local scan, hosted CI gated UNKNOWN:
             # absent config = loud UNKNOWN, neutral exit (labelled
             # trade-off; NOT a PASS, no scan ran). Configured:
             # BLOCKER/CRITICAL issues fail the step.
             - |
               if [ -z "${SONAR_HOST_URL:-}" ] || [ -z "${SONAR_TOKEN:-}" ]; then
-                echo "SonarQube UNKNOWN — not configured (shared server, project+token pending Anuj, tunnel pending), NOT a PASS. No scan ran."
+                echo "SonarQube UNKNOWN — hosted CI not configured (Route 1: VM-local scan pending proof), NOT a PASS. No scan ran."
                 exit 0
               fi
               set -eu

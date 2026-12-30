@@ -58,11 +58,13 @@ test:
       /tmp/pqh check . --profile paid
 
 # --- SonarQube (scanner-only, ONE shared Ciago server) ---
-# Never run a per-repo/ephemeral SonarQube server. pqh is not yet a
-# project on the shared server: creating ciago-production-quality-
-# harness + token needs Anuj's approval, hosted CI cannot reach the
-# loopback server until his Cloudflare Tunnel step, and masked
-# SONAR_HOST_URL / SONAR_TOKEN variables are not set yet.
+# Never run a per-repo/ephemeral SonarQube server. Project
+# ciago-production-quality-harness exists (private, 2026-12-30).
+# Route 1: real scans VM-local (127.0.0.1:19001, VM token file),
+# main+schedule only, never fork PR code on the VM; hosted CI
+# cannot reach loopback (Access OTP unusable by scanners), so this
+# job is gated UNKNOWN-neutral and Sonar is not a required check
+# until one real VM-local scan is proven.
 # Trade-off, labelled: while either variable is absent this job
 # prints a loud UNKNOWN notice and exits neutrally instead of
 # failing — missing config must not turn main red forever, but a
@@ -85,7 +87,7 @@ sonarqube:
     - mkdir -p sonar-report && touch sonar-report/.keep
     - |
       if [ -z "${SONAR_HOST_URL:-}" ] || [ -z "${SONAR_TOKEN:-}" ]; then
-        echo "SonarQube UNKNOWN — not configured (shared server, project+token pending Anuj, tunnel pending), NOT a PASS. No scan ran."
+        echo "SonarQube UNKNOWN — hosted CI not configured (Route 1: VM-local scan pending proof), NOT a PASS. No scan ran."
         exit 0
       fi
       set -eu
