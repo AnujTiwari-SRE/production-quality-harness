@@ -60,7 +60,7 @@ pipelines:
                 if [ "$i" = "60" ]; then echo "SonarQube did not come UP (UNKNOWN, not PASS)"; exit 1; fi
                 sleep 10
               done
-              new_pass="$(openssl rand -hex 24)"
+              new_pass="$(openssl rand -hex 24)Aa1!"
               curl -fsS -u "admin:admin" -X POST "$SONAR_HOST_URL/api/users/change_password" --data-urlencode "login=admin" --data-urlencode "previousPassword=admin" --data-urlencode "password=$new_pass" >/dev/null
               SONAR_TOKEN="$(curl -fsS -u "admin:$new_pass" -X POST "$SONAR_HOST_URL/api/user_tokens/generate" --data-urlencode "name=ci-ephemeral" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
               export SONAR_TOKEN

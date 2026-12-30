@@ -93,9 +93,9 @@ sonarqube:
         if [ "$i" = "60" ]; then echo "SonarQube did not come UP in 10 minutes (UNKNOWN, not PASS)"; exit 1; fi
         sleep 10
       done
-      # Alphanumeric only: some SonarQube versions reject symbols in
-      # the admin password via this endpoint (400 on GitLab runner).
-      new_pass="$(openssl rand -hex 24)"
+      # Hex + fixed suffix: SonarQube password policy wants upper/
+      # lower/digit/symbol; pure hex and base64 both drew 400s.
+      new_pass="$(openssl rand -hex 24)Aa1!"
       for i in $(seq 1 12); do
         if curl -fsS -u "admin:admin" -X POST "$SONAR_HOST_URL/api/users/change_password" \
           --data-urlencode "login=admin" \
