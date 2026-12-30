@@ -7,11 +7,18 @@ begin.
 ## [Unreleased]
 
 - **CI: SonarQube + OWASP ZAP** (main pushes, weekly, manual; not
-  per-PR). SonarQube runs as an ephemeral self-hosted Community
-  server inside the job (free, no SonarCloud, no stored token —
-  admin password rotated and token minted in-job); analysis failure
-  or a server that never comes up fails the job, and BLOCKER/CRITICAL
-  issues fail it with the report as an artifact. ZAP baseline scans
+  per-PR). SonarQube is scanner-only against the ONE shared Ciago
+  SonarQube server (corrected 2026-12-30 per the shared-server
+  guide; an ephemeral in-job server ran once on 2026-12-30 and
+  found 0 issues — dated evidence, not ongoing coverage). pqh is
+  not yet a project on the shared server: project
+  `ciago-production-quality-harness` + token creation pending
+  Anuj's approval, Cloudflare Tunnel pending, and masked
+  `SONAR_HOST_URL`/`SONAR_TOKEN` CI secrets not set, so the Sonar
+  job currently reports UNKNOWN (loud warning, neutral exit —
+  never a PASS, no scan ran). Once configured, analysis failure
+  or BLOCKER/CRITICAL issues fail the job with the report as an
+  artifact. `sonar-project.properties` carries the proposed key. ZAP baseline scans
   `docs/demo.html` served locally — docs-page DAST only, labelled as
   such, because pqh itself has no web server; FAIL-level alerts fail
   the job, WARNs stay in the report. GitHub + GitLab run both;

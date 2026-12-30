@@ -57,67 +57,43 @@ test:
       if [ -d .cache ]; then mv .cache /tmp/pqh-cache-aside; fi
       /tmp/pqh check . --profile paid
 
-# --- SonarQube (ephemeral Community server, free, no stored token) ---
-# Same design as .github/workflows/sonarqube.yml: the server lives
-# only for this job, its default admin password is rotated to a
-# random in-job value, the token is minted in-job. Server/analysis
-# failure fails the job (UNKNOWN is never PASS). Heavy, so main /
-# schedule / manual pipelines only.
+# --- SonarQube (scanner-only, ONE shared Ciago server) ---
+# Never run a per-repo/ephemeral SonarQube server. pqh is not yet a
+# project on the shared server: creating ciago-production-quality-
+# harness + token needs Anuj's approval, hosted CI cannot reach the
+# loopback server until his Cloudflare Tunnel step, and masked
+# SONAR_HOST_URL / SONAR_TOKEN variables are not set yet.
+# Trade-off, labelled: while either variable is absent this job
+# prints a loud UNKNOWN notice and exits neutrally instead of
+# failing — missing config must not turn main red forever, but a
+# scan that did not run is UNKNOWN, never a PASS, and must not be
+# cited as Sonar evidence. Once configured, analysis failure or
+# BLOCKER/CRITICAL issues FAIL the job. Main/schedule/manual only.
 sonarqube:
   stage: scan
   image: golang:1.26
   timeout: 30m
-  services:
-    - name: sonarqube:26.12.0.136340-community
-      alias: sonarqube
-      variables:
-        SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
   variables:
-    SONAR_HOST_URL: "http://sonarqube:9000"
     # Pinned scanner CLI, same version the GitHub action defaults to.
     SONAR_SCANNER_VERSION: "8.5.0.16571"
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "schedule"
     - if: $CI_PIPELINE_SOURCE == "web"
-  before_script:
-    - apt-get update -qq && apt-get install -y -qq curl unzip python3 openssl >/dev/null
-    - mkdir -p sonar-report && touch sonar-report/.keep
   script:
-    - go test -coverprofile=coverage.out ./...
+    - mkdir -p sonar-report && touch sonar-report/.keep
     - |
+      if [ -z "${SONAR_HOST_URL:-}" ] || [ -z "${SONAR_TOKEN:-}" ]; then
+        echo "SonarQube UNKNOWN — not configured (shared server, project+token pending Anuj, tunnel pending), NOT a PASS. No scan ran."
+        exit 0
+      fi
       set -eu
-      for i in $(seq 1 60); do
-        status="$(curl -fsS "$SONAR_HOST_URL/api/system/status" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))' 2>/dev/null || true)"
-        if [ "$status" = "UP" ]; then echo "SonarQube UP"; break; fi
-        if [ "$i" = "60" ]; then echo "SonarQube did not come UP in 10 minutes (UNKNOWN, not PASS)"; exit 1; fi
-        sleep 10
-      done
-      # Hex + fixed suffix: SonarQube password policy wants upper/
-      # lower/digit/symbol; pure hex and base64 both drew 400s.
-      new_pass="$(openssl rand -hex 24)Aa1!"
-      for i in $(seq 1 12); do
-        if curl -fsS -u "admin:admin" -X POST "$SONAR_HOST_URL/api/users/change_password" \
-          --data-urlencode "login=admin" \
-          --data-urlencode "previousPassword=admin" \
-          --data-urlencode "password=$new_pass" >/dev/null 2>/tmp/sonar-err; then break; fi
-        if [ "$i" = "12" ]; then echo "admin password rotation failed:"; cat /tmp/sonar-err; exit 1; fi
-        sleep 10
-      done
-      SONAR_TOKEN="$(curl -fsS -u "admin:$new_pass" -X POST "$SONAR_HOST_URL/api/user_tokens/generate" \
-        --data-urlencode "name=ci-ephemeral" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
-      export SONAR_TOKEN
+      apt-get update -qq && apt-get install -y -qq curl unzip python3 >/dev/null
+      go test -coverprofile=coverage.out ./...
       curl -fsSL -o /tmp/scanner.zip "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-$SONAR_SCANNER_VERSION-linux-x64.zip"
       unzip -q /tmp/scanner.zip -d /tmp
       "/tmp/sonar-scanner-$SONAR_SCANNER_VERSION-linux-x64/bin/sonar-scanner" \
-        -Dsonar.projectKey=production-quality-harness \
-        -Dsonar.projectName=production-quality-harness \
-        -Dsonar.sources=cmd,internal \
-        -Dsonar.tests=internal \
-        -Dsonar.test.inclusions='**/*_test.go' \
-        -Dsonar.exclusions='**/*_test.go' \
-        -Dsonar.go.coverage.reportPaths=coverage.out \
-        -Dsonar.sourceEncoding=UTF-8
+        -Dsonar.host.url="$SONAR_HOST_URL" -Dsonar.token="$SONAR_TOKEN"
       task_url="$(grep '^ceTaskUrl=' .scannerwork/report-task.txt | cut -d= -f2-)"
       for i in $(seq 1 60); do
         state="$(curl -fsS -u "$SONAR_TOKEN:" "$task_url" | python3 -c 'import json,sys; print(json.load(sys.stdin)["task"]["status"])')"
@@ -128,9 +104,8 @@ sonarqube:
         if [ "$i" = "60" ]; then echo "Analysis task did not finish in 10 minutes (UNKNOWN, not PASS)"; exit 1; fi
         sleep 10
       done
-      mkdir -p sonar-report
-      curl -fsS -u "$SONAR_TOKEN:" "$SONAR_HOST_URL/api/qualitygates/project_status?projectKey=production-quality-harness" -o sonar-report/quality-gate.json
-      curl -fsS -u "$SONAR_TOKEN:" "$SONAR_HOST_URL/api/issues/search?componentKeys=production-quality-harness&resolved=false&ps=500" -o sonar-report/issues.json
+      curl -fsS -u "$SONAR_TOKEN:" "$SONAR_HOST_URL/api/qualitygates/project_status?projectKey=ciago-production-quality-harness" -o sonar-report/quality-gate.json
+      curl -fsS -u "$SONAR_TOKEN:" "$SONAR_HOST_URL/api/issues/search?componentKeys=ciago-production-quality-harness&resolved=false&ps=500" -o sonar-report/issues.json
       python3 - <<'PY'
       import json, collections, sys
       gate = json.load(open("sonar-report/quality-gate.json"))["projectStatus"]["status"]

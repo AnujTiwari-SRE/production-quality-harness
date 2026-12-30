@@ -1,12 +1,20 @@
 name: SonarQube
 
-# Ephemeral, self-hosted SonarQube Community analysis. No SonarCloud,
-# no paid plan, no stored token: the server lives only for this job,
-# its default admin password is rotated to a random in-job value, and
-# the analysis token is generated inside the job and masked. If the
-# server never comes up or the analysis fails, this job FAILS — it
-# never silently passes. Heavy job, so it runs on main pushes,
-# weekly, and on demand, not on every pull request.
+# Scanner-only against the ONE shared Ciago SonarQube server (see
+# CIAGO-SONARQUBE-GUIDE-FOR-AGENTS.md). Never run a per-repo/ephemeral
+# SonarQube server here. pqh is not yet a project on the shared
+# server: creating ciago-production-quality-harness + its analysis
+# token needs Anuj's approval, hosted CI cannot reach the loopback
+# server until his Cloudflare Tunnel step, and SONAR_HOST_URL /
+# SONAR_TOKEN secrets are not set yet.
+#
+# Trade-off, labelled: while either secret is absent this job prints
+# a loud UNKNOWN warning and exits neutrally instead of failing —
+# missing configuration must not turn main red forever, but a scan
+# that did not run is UNKNOWN, never a PASS, and this job must not
+# be cited as Sonar evidence until the secrets exist and a real scan
+# runs. Once configured, analysis failure or BLOCKER/CRITICAL issues
+# FAIL the job. Heavy job: main pushes, weekly, manual; not per-PR.
 
 on:
   push:
@@ -28,63 +36,42 @@ jobs:
     name: sonarqube
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    services:
-      sonarqube:
-        # Pinned Community image (free, self-hosted). Dependabot does
-        # not bump service images; review this pin manually.
-        image: sonarqube:26.12.0.136340-community
-        ports:
-          - 9000:9000
-        env:
-          SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
     env:
-      SONAR_HOST_URL: http://localhost:9000
+      SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
     steps:
+      - name: Check shared-server configuration
+        id: config
+        run: |
+          if [ -z "$SONAR_HOST_URL" ] || [ -z "$SONAR_TOKEN" ]; then
+            echo "::warning::SonarQube UNKNOWN — not configured (shared server, project+token pending Anuj, tunnel pending), NOT a PASS. No scan ran."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::add-mask::$SONAR_TOKEN"
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.config.outputs.configured == 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.config.outputs.configured == 'true'
         with:
           go-version: "1.26"
           cache: false
       - name: Coverage profile for SonarQube
+        if: steps.config.outputs.configured == 'true'
         run: go test -coverprofile=coverage.out ./...
-      - name: Wait for SonarQube, rotate admin password, mint in-job token
-        run: |
-          set -euo pipefail
-          for i in $(seq 1 60); do
-            status="$(curl -fsS "$SONAR_HOST_URL/api/system/status" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))' 2>/dev/null || true)"
-            if [ "$status" = "UP" ]; then echo "SonarQube UP after ~$((i*10))s"; break; fi
-            if [ "$i" = "60" ]; then echo "::error::SonarQube did not come UP within 10 minutes (UNKNOWN, not PASS)"; exit 1; fi
-            sleep 10
-          done
-          # Default admin/admin exists only inside this ephemeral job;
-          # rotate it to a random value before anything else.
-          new_pass="$(openssl rand -hex 24)Aa1!"
-          echo "::add-mask::$new_pass"
-          curl -fsS -u "admin:admin" -X POST "$SONAR_HOST_URL/api/users/change_password" \
-            --data-urlencode "login=admin" \
-            --data-urlencode "previousPassword=admin" \
-            --data-urlencode "password=$new_pass" >/dev/null
-          token="$(curl -fsS -u "admin:$new_pass" -X POST "$SONAR_HOST_URL/api/user_tokens/generate" \
-            --data-urlencode "name=ci-ephemeral" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
-          echo "::add-mask::$token"
-          echo "SONAR_TOKEN=$token" >> "$GITHUB_ENV"
-      - name: SonarQube analysis
+      # Project settings live in sonar-project.properties (proposed
+      # key ciago-production-quality-harness, not yet created).
+      - name: SonarQube analysis (shared server)
+        if: steps.config.outputs.configured == 'true'
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
-        with:
-          args: >
-            -Dsonar.projectKey=production-quality-harness
-            -Dsonar.projectName=production-quality-harness
-            -Dsonar.sources=cmd,internal
-            -Dsonar.tests=internal
-            -Dsonar.test.inclusions=**/*_test.go
-            -Dsonar.exclusions=**/*_test.go
-            -Dsonar.go.coverage.reportPaths=coverage.out
-            -Dsonar.sourceEncoding=UTF-8
       - name: Quality gate + issue counts (fail on BLOCKER/CRITICAL)
+        if: steps.config.outputs.configured == 'true'
         run: |
           set -euo pipefail
+          echo "::add-mask::$SONAR_TOKEN"
           # Wait for the compute-engine task the scanner submitted.
           task_url="$(grep '^ceTaskUrl=' .scannerwork/report-task.txt | cut -d= -f2-)"
           for i in $(seq 1 60); do
@@ -97,9 +84,9 @@ jobs:
             sleep 10
           done
           mkdir -p sonar-report
-          curl -fsS -u "$SONAR_TOKEN:" "$SONAR_HOST_URL/api/qualitygates/project_status?projectKey=production-quality-harness" -o sonar-report/quality-gate.json
-          curl -fsS -u "$SONAR_TOKEN:" "$SONAR_HOST_URL/api/issues/search?componentKeys=production-quality-harness&resolved=false&ps=500" -o sonar-report/issues.json
-          curl -fsS -u "$SONAR_TOKEN:" "$SONAR_HOST_URL/api/measures/component?component=production-quality-harness&metricKeys=bugs,vulnerabilities,code_smells,coverage,duplicated_lines_density,ncloc" -o sonar-report/measures.json
+          curl -fsS -u "$SONAR_TOKEN:" "$SONAR_HOST_URL/api/qualitygates/project_status?projectKey=ciago-production-quality-harness" -o sonar-report/quality-gate.json
+          curl -fsS -u "$SONAR_TOKEN:" "$SONAR_HOST_URL/api/issues/search?componentKeys=ciago-production-quality-harness&resolved=false&ps=500" -o sonar-report/issues.json
+          curl -fsS -u "$SONAR_TOKEN:" "$SONAR_HOST_URL/api/measures/component?component=ciago-production-quality-harness&metricKeys=bugs,vulnerabilities,code_smells,coverage,duplicated_lines_density,ncloc" -o sonar-report/measures.json
           python3 - <<'PY'
           import json, collections, sys
           gate = json.load(open("sonar-report/quality-gate.json"))["projectStatus"]["status"]
@@ -117,7 +104,7 @@ jobs:
               sys.exit(1)
           PY
       - name: Upload SonarQube report
-        if: always()
+        if: always() && steps.config.outputs.configured == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sonarqube-report

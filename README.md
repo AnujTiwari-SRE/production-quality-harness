@@ -152,7 +152,7 @@ rules, the conveyor model, self-healing, and five-angle verification:
 server, `pqh feedback`/`stats` (Tricorder thresholds, never auto-demote),
 lite bundle, profiles/suppressions/UNKNOWN semantics, JSON contract v1.0;
 eight skills; installers; browser pack; CI on three platforms. This repo
-passes its own gate at `paid` (PASS 100/100, 201 files scanned,
+passes its own gate at `paid` (PASS 100/100, 202 files scanned,
 0 suppressions, 0 unknowns, info findings on our own test dummies only).
 Evidence and the 4-angle audit: [docs/EVIDENCE.md](docs/EVIDENCE.md).
 Calibration on 17 real public repos: [docs/CALIBRATION.md](docs/CALIBRATION.md). Founder evaluation:
