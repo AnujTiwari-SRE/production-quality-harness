@@ -1,0 +1,60 @@
+name: OWASP ZAP baseline
+
+# Honest scope: pqh is a CLI + stdio MCP server — it has NO web
+# server of its own, so there is no product HTTP surface to DAST.
+# The one HTTP surface this repo ships is the static verification
+# page docs/demo.html, so this job serves docs/ locally in CI and
+# runs the ZAP baseline scan (passive rules + spider) against it.
+# This is docs-page DAST, not product DAST, and is labelled as such.
+# WARN alerts are reported in the artifact, not hidden; the job
+# fails on FAIL-level (High) alerts.
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Weekly, Monday 05:41 UTC.
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zap-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zap-baseline:
+    name: zap-baseline (docs page)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Serve docs/ locally (the shipped static page)
+        run: |
+          set -euo pipefail
+          nohup python3 -m http.server 8080 --directory docs --bind 127.0.0.1 >"$RUNNER_TEMP/http.log" 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/demo.html -o /dev/null; then
+              echo "docs server up"; exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::local docs server did not come up (UNKNOWN, not PASS)"
+          cat "$RUNNER_TEMP/http.log" || true
+          exit 1
+      - name: ZAP baseline scan of docs/demo.html
+        uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25 # v0.15.0
+        with:
+          target: "http://127.0.0.1:8080/demo.html"
+          # Pinned ZAP image (the action default floats on :stable).
+          docker_name: "zaproxy/zap-stable:2.17.1"
+          # -I: WARN alerts do not fail the job (they stay in the
+          # report); FAIL-level alerts still fail it.
+          cmd_options: "-I"
+          fail_action: true
+          allow_issue_writing: false
+          artifact_name: zap-baseline-report

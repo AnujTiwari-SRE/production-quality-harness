@@ -14,6 +14,7 @@ workflow:
 
 stages:
   - test
+  - scan
 
 variables:
   # Keep the Go build cache inside the project dir so GitLab can cache
@@ -55,3 +56,117 @@ test:
       trap restore_cache EXIT
       if [ -d .cache ]; then mv .cache /tmp/pqh-cache-aside; fi
       /tmp/pqh check . --profile paid
+
+# --- SonarQube (ephemeral Community server, free, no stored token) ---
+# Same design as .github/workflows/sonarqube.yml: the server lives
+# only for this job, its default admin password is rotated to a
+# random in-job value, the token is minted in-job. Server/analysis
+# failure fails the job (UNKNOWN is never PASS). Heavy, so main /
+# schedule / manual pipelines only.
+sonarqube:
+  stage: scan
+  image: golang:1.26
+  timeout: 30m
+  services:
+    - name: sonarqube:26.12.0.136340-community
+      alias: sonarqube
+      variables:
+        SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
+  variables:
+    SONAR_HOST_URL: "http://sonarqube:9000"
+    # Pinned scanner CLI, same version the GitHub action defaults to.
+    SONAR_SCANNER_VERSION: "8.5.0.16571"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq curl unzip python3 openssl >/dev/null
+  script:
+    - go test -coverprofile=coverage.out ./...
+    - |
+      set -eu
+      for i in $(seq 1 60); do
+        status="$(curl -fsS "$SONAR_HOST_URL/api/system/status" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))' 2>/dev/null || true)"
+        if [ "$status" = "UP" ]; then echo "SonarQube UP"; break; fi
+        if [ "$i" = "60" ]; then echo "SonarQube did not come UP in 10 minutes (UNKNOWN, not PASS)"; exit 1; fi
+        sleep 10
+      done
+      new_pass="$(openssl rand -base64 24)"
+      curl -fsS -u "admin:admin" -X POST "$SONAR_HOST_URL/api/users/change_password" \
+        --data-urlencode "login=admin" \
+        --data-urlencode "previousPassword=admin" \
+        --data-urlencode "password=$new_pass" >/dev/null
+      SONAR_TOKEN="$(curl -fsS -u "admin:$new_pass" -X POST "$SONAR_HOST_URL/api/user_tokens/generate" \
+        --data-urlencode "name=ci-ephemeral" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+      export SONAR_TOKEN
+      curl -fsSL -o /tmp/scanner.zip "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-$SONAR_SCANNER_VERSION-linux-x64.zip"
+      unzip -q /tmp/scanner.zip -d /tmp
+      "/tmp/sonar-scanner-$SONAR_SCANNER_VERSION-linux-x64/bin/sonar-scanner" \
+        -Dsonar.projectKey=production-quality-harness \
+        -Dsonar.projectName=production-quality-harness \
+        -Dsonar.sources=cmd,internal \
+        -Dsonar.tests=internal \
+        -Dsonar.test.inclusions='**/*_test.go' \
+        -Dsonar.exclusions='**/*_test.go' \
+        -Dsonar.go.coverage.reportPaths=coverage.out \
+        -Dsonar.sourceEncoding=UTF-8
+      task_url="$(grep '^ceTaskUrl=' .scannerwork/report-task.txt | cut -d= -f2-)"
+      for i in $(seq 1 60); do
+        state="$(curl -fsS -u "$SONAR_TOKEN:" "$task_url" | python3 -c 'import json,sys; print(json.load(sys.stdin)["task"]["status"])')"
+        case "$state" in
+          SUCCESS) break ;;
+          FAILED|CANCELED) echo "SonarQube analysis task $state"; exit 1 ;;
+        esac
+        if [ "$i" = "60" ]; then echo "Analysis task did not finish in 10 minutes (UNKNOWN, not PASS)"; exit 1; fi
+        sleep 10
+      done
+      mkdir -p sonar-report
+      curl -fsS -u "$SONAR_TOKEN:" "$SONAR_HOST_URL/api/qualitygates/project_status?projectKey=production-quality-harness" -o sonar-report/quality-gate.json
+      curl -fsS -u "$SONAR_TOKEN:" "$SONAR_HOST_URL/api/issues/search?componentKeys=production-quality-harness&resolved=false&ps=500" -o sonar-report/issues.json
+      python3 - <<'PY'
+      import json, collections, sys
+      gate = json.load(open("sonar-report/quality-gate.json"))["projectStatus"]["status"]
+      issues = json.load(open("sonar-report/issues.json"))
+      sev = collections.Counter(i["severity"] for i in issues.get("issues", []))
+      print(f"Quality gate: {gate}; open issues: {issues.get('total', 0)} {dict(sev)}")
+      bad = sev.get("BLOCKER", 0) + sev.get("CRITICAL", 0)
+      if bad:
+          print(f"{bad} BLOCKER/CRITICAL SonarQube issue(s)")
+          sys.exit(1)
+      PY
+  artifacts:
+    when: always
+    paths:
+      - sonar-report/
+    expire_in: 30 days
+
+# --- OWASP ZAP baseline (docs page only, labelled) ---
+# pqh has no web server; the shipped HTTP surface is docs/demo.html.
+# This is docs-page DAST, not product DAST. WARNs stay in the report;
+# FAIL-level (High) alerts fail the job.
+zap-baseline:
+  stage: scan
+  image:
+    name: zaproxy/zap-stable:2.17.1
+    entrypoint: [""]
+  timeout: 20m
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+  script:
+    - |
+      python3 -m http.server 8080 --directory docs --bind 127.0.0.1 &
+      for i in $(seq 1 30); do
+        curl -fsS http://127.0.0.1:8080/demo.html -o /dev/null && break
+        if [ "$i" = "30" ]; then echo "docs server did not come up (UNKNOWN, not PASS)"; exit 1; fi
+        sleep 1
+      done
+    - zap-baseline.py -t http://127.0.0.1:8080/demo.html -I -r zap-report.html -J zap-report.json
+  artifacts:
+    when: always
+    paths:
+      - zap-report.html
+      - zap-report.json
+    expire_in: 30 days

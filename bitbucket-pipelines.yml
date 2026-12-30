@@ -34,3 +34,48 @@ pipelines:
   pull-requests:
     "**":
       - step: *test
+  # Manual-only parity for the GitHub/GitLab scan jobs. Bitbucket
+  # Pipelines is not enabled on this workspace (two-step verification
+  # pending), so these steps are committed but UNTESTED here; no
+  # Bitbucket CI result is claimed. SonarQube runs as an ephemeral
+  # Community container inside the step; ZAP scans docs/demo.html
+  # (docs-page DAST — pqh itself has no web server).
+  custom:
+    sonarqube:
+      - step:
+          name: sonarqube (ephemeral, manual)
+          max-time: 30
+          services:
+            - docker
+          script:
+            - docker run -d --name sonarqube -p 9000:9000 -e SONAR_ES_BOOTSTRAP_CHECKS_DISABLE=true sonarqube:26.12.0.136340-community
+            - apt-get update -qq && apt-get install -y -qq curl unzip python3 openssl >/dev/null
+            - go test -coverprofile=coverage.out ./...
+            - |
+              set -eu
+              export SONAR_HOST_URL=http://127.0.0.1:9000
+              for i in $(seq 1 60); do
+                status="$(curl -fsS "$SONAR_HOST_URL/api/system/status" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))' 2>/dev/null || true)"
+                [ "$status" = "UP" ] && break
+                if [ "$i" = "60" ]; then echo "SonarQube did not come UP (UNKNOWN, not PASS)"; exit 1; fi
+                sleep 10
+              done
+              new_pass="$(openssl rand -base64 24)"
+              curl -fsS -u "admin:admin" -X POST "$SONAR_HOST_URL/api/users/change_password" --data-urlencode "login=admin" --data-urlencode "previousPassword=admin" --data-urlencode "password=$new_pass" >/dev/null
+              SONAR_TOKEN="$(curl -fsS -u "admin:$new_pass" -X POST "$SONAR_HOST_URL/api/user_tokens/generate" --data-urlencode "name=ci-ephemeral" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+              export SONAR_TOKEN
+              curl -fsSL -o /tmp/scanner.zip "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-8.5.0.16571-linux-x64.zip"
+              unzip -q /tmp/scanner.zip -d /tmp
+              /tmp/sonar-scanner-8.5.0.16571-linux-x64/bin/sonar-scanner -Dsonar.projectKey=production-quality-harness -Dsonar.sources=cmd,internal -Dsonar.tests=internal -Dsonar.test.inclusions='**/*_test.go' -Dsonar.exclusions='**/*_test.go' -Dsonar.go.coverage.reportPaths=coverage.out
+    zap-baseline:
+      - step:
+          name: zap-baseline docs page (manual)
+          image: zaproxy/zap-stable:2.17.1
+          max-time: 20
+          script:
+            - python3 -m http.server 8080 --directory docs --bind 127.0.0.1 &
+            - sleep 2
+            - zap-baseline.py -t http://127.0.0.1:8080/demo.html -I -r zap-report.html -J zap-report.json
+          artifacts:
+            - zap-report.html
+            - zap-report.json

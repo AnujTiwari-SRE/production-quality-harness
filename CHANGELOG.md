@@ -6,6 +6,18 @@ begin.
 
 ## [Unreleased]
 
+- **CI: SonarQube + OWASP ZAP** (main pushes, weekly, manual; not
+  per-PR). SonarQube runs as an ephemeral self-hosted Community
+  server inside the job (free, no SonarCloud, no stored token —
+  admin password rotated and token minted in-job); analysis failure
+  or a server that never comes up fails the job, and BLOCKER/CRITICAL
+  issues fail it with the report as an artifact. ZAP baseline scans
+  `docs/demo.html` served locally — docs-page DAST only, labelled as
+  such, because pqh itself has no web server; FAIL-level alerts fail
+  the job, WARNs stay in the report. GitHub + GitLab run both;
+  Bitbucket carries manual-only parity steps (Pipelines not enabled
+  there, untested, no result claimed).
+
 ## [0.5.2] — 2026-12-28
 
 Security audit fixes (behaviour breaks labelled):
