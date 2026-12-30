@@ -9,8 +9,12 @@ name: OWASP ZAP baseline
 # WARN alerts are reported in the artifact, not hidden; the job
 # fails on FAIL-level (High) alerts.
 
+# Required status check on main (context: zap-baseline (docs page))
+# — must report on PRs. Real scan; FAIL-level (High) alerts fail.
 on:
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
   schedule:
     # Weekly, Monday 05:41 UTC.

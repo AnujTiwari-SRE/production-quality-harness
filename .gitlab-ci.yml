@@ -77,6 +77,7 @@ sonarqube:
     # Pinned scanner CLI, same version the GitHub action defaults to.
     SONAR_SCANNER_VERSION: "8.5.0.16571"
   rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "schedule"
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -134,6 +135,7 @@ zap-baseline:
     entrypoint: [""]
   timeout: 20m
   rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "schedule"
     - if: $CI_PIPELINE_SOURCE == "web"

@@ -14,10 +14,15 @@ name: SonarQube
 # that did not run is UNKNOWN, never a PASS, and this job must not
 # be cited as Sonar evidence until the secrets exist and a real scan
 # runs. Once configured, analysis failure or BLOCKER/CRITICAL issues
-# FAIL the job. Heavy job: main pushes, weekly, manual; not per-PR.
+# FAIL the job. Heavy job: main pushes, PRs (required check), weekly, manual.
 
+# Required status check on main (context: sonarqube) — must report
+# on PRs. Until configured it passes neutral-UNKNOWN (see above):
+# required, but not yet scanning.
 on:
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
   schedule:
     # Weekly, Monday 05:23 UTC — new rules against old code.

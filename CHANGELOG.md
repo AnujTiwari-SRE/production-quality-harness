@@ -6,8 +6,9 @@ begin.
 
 ## [Unreleased]
 
-- **CI: SonarQube + OWASP ZAP** (main pushes, weekly, manual; not
-  per-PR). SonarQube is scanner-only against the ONE shared Ciago
+- **CI: SonarQube + OWASP ZAP** (main pushes, pull requests,
+  weekly, manual; both are required status checks on `main` —
+  Sonar required-but-UNKNOWN until configured, ZAP a real scan). SonarQube is scanner-only against the ONE shared Ciago
   SonarQube server (corrected 2026-12-30 per the shared-server
   guide; an ephemeral in-job server ran once on 2026-12-30 and
   found 0 issues — dated evidence, not ongoing coverage). pqh is
